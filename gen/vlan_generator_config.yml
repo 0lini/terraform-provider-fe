@@ -1,0 +1,75 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+provider:
+  name: fe
+
+resources:
+  vlan:
+    create:
+      path: /v0/configuration/vrf/{vr_name}/vlan
+      method: POST
+    read:
+      path: /v0/configuration/vlan/{vlan_id}
+      method: GET
+    update:
+      path: /v0/configuration/vlan/{vlan_id}
+      method: PATCH
+    delete:
+      path: /v0/configuration/vrf/{vr_name}/vlan/{vlan_id}
+      method: DELETE
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      attributes:
+        aliases:
+          vlan_id: id
+
+data_sources:
+  vlans:
+    read:
+      path: /v0/configuration/vlan
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      attributes:
+        aliases:
+          count: page_size
+
+  vlan:
+    read:
+      path: /v0/configuration/vlan/{vlan_id}
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      attributes:
+        aliases:
+          vlan_id: id
+  
+  vlans_state:
+    read:
+      path: /v1/state/vlan
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  vlan_state:
+    read:
+      path: /v1/state/vlan/{vlan_id}
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      attributes:
+        aliases:
+          vlan_id: id
+
+  

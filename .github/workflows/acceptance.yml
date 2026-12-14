@@ -1,0 +1,35 @@
+name: Acceptance tests
+
+# Runs the terraform CLI against the provider and the simulated device in
+# internal/acceptance_tests/fake_device. No switch is needed; tests against real devices are
+# kept in the separate lab test repository.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Nightly, as required for HashiCorp partner providers.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.16.0'
+          # The wrapper script changes the CLI output that the test framework parses.
+          terraform_wrapper: false
+      - name: Acceptance tests
+        env:
+          TF_ACC: '1'
+        run: go test -race -count=1 -run '^TestAcc' -timeout 20m ./internal/...

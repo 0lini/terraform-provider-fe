@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # New advisories are published without any change to this repository, so
+    # re-scan weekly (Mondays, 06:00 UTC).
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build -v ./...
+      - name: Vet
+        run: go vet ./...
+      - name: go.mod is tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+      - name: gofmt
+        # Generated files (tfplugingen-framework output) are skipped: the
+        # generator does not emit gofmt-clean code and they are overwritten on
+        # regeneration. Everything hand-written must be formatted.
+        run: |
+          unformatted="$(gofmt -s -l . | xargs -r grep -L '^// Code generated .* DO NOT EDIT\.$' || true)"
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt -s -w:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Unit tests
+        run: go test -race -cover -timeout 120s ./...
+
+  vulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install govulncheck
+        # Pinned: the scanner itself is code that runs in CI.
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      - name: Provider (source scan, follows calls into dependencies)
+        run: govulncheck ./...
+      - name: Doc and copyright tools (binary scan)
+        # tools/ imports programs, which the source scanner cannot load, so the
+        # programs `make generate` runs are built and scanned instead.
+        working-directory: tools
+        run: |
+          go build -o "$RUNNER_TEMP/tfplugindocs" github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs
+          go build -o "$RUNNER_TEMP/copywrite" github.com/hashicorp/copywrite
+          govulncheck -mode binary "$RUNNER_TEMP/tfplugindocs"
+          govulncheck -mode binary "$RUNNER_TEMP/copywrite"
+
+  generate:
+    # docs/ and the examples must match what `make generate` produces from the
+    # schemas, so a schema or example change without regenerated docs fails.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.16.0'
+          terraform_wrapper: false
+      - name: Examples are formatted
+        run: terraform fmt -check -diff -recursive examples/
+      - name: Generated files are up to date
+        run: |
+          make generate
+          changed="$(git status --porcelain)"
+          if [ -n "$changed" ]; then
+            echo "Run 'make generate' and commit the result. Changed files:"
+            echo "$changed"
+            git diff
+            exit 1
+          fi
+
+  # Acceptance tests run in acceptance.yml.

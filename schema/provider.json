@@ -1,0 +1,2362 @@
+{
+  "action": {
+    "fe_cli": {
+      "commands": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "continue_on_failure": {
+        "type": "tftypes.Bool",
+        "optional": true
+      },
+      "show_in_out": {
+        "type": "tftypes.Bool",
+        "optional": true
+      }
+    },
+    "fe_ethernet_cable_test": {
+      "port": {
+        "type": "tftypes.String",
+        "required": true
+      }
+    },
+    "fe_ethernet_interface_speed_set": {
+      "port": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "speed": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "vim_group_speed_only": {
+        "type": "tftypes.Bool",
+        "optional": true
+      }
+    },
+    "fe_http_req": {
+      "body": {
+        "type": "tftypes.String",
+        "optional": true
+      },
+      "method": {
+        "type": "tftypes.String",
+        "optional": true
+      },
+      "path": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "show_out": {
+        "type": "tftypes.Bool",
+        "optional": true
+      }
+    }
+  },
+  "data_source": {
+    "fe_autosense": {
+      "access_diffserv_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "auto_mlt_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "data_isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "dhcp_detection_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "dot1p_override_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "dot1x_multihost": {
+        "type": "nested single",
+        "computed": true
+      },
+      "dot1x_multihost.eap_mac_max": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "dot1x_multihost.mac_max": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "dot1x_multihost.non_eap_mac_max": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "fabric_attach": {
+        "type": "nested single",
+        "computed": true
+      },
+      "fabric_attach.auth_key": {
+        "type": "nested single",
+        "computed": true
+      },
+      "fabric_attach.auth_key.is_encrypted": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "fabric_attach.auth_key.value": {
+        "type": "tftypes.String",
+        "computed": true,
+        "sensitive": true
+      },
+      "fabric_attach.camera": {
+        "type": "nested single",
+        "computed": true
+      },
+      "fabric_attach.camera.dot1x_status": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "fabric_attach.camera.isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "fabric_attach.msg_auth_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "fabric_attach.ovs": {
+        "type": "nested single",
+        "computed": true
+      },
+      "fabric_attach.ovs.isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "fabric_attach.ovs.status": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "fabric_attach.proxy": {
+        "type": "nested single",
+        "computed": true
+      },
+      "fabric_attach.proxy.auth_force_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "fabric_attach.proxy.mgmt_cvid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "fabric_attach.proxy.mgmt_isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "fabric_attach.proxy.no_auth_isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "fabric_attach.proxy.ring_mgmt_cvid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "fabric_attach.proxy.ring_mgmt_isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "fabric_attach.wap_type1": {
+        "type": "nested single",
+        "computed": true
+      },
+      "fabric_attach.wap_type1.isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "fabric_attach.wap_type1.status": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis": {
+        "type": "nested single",
+        "computed": true
+      },
+      "isis.hello_auth": {
+        "type": "nested single",
+        "computed": true
+      },
+      "isis.hello_auth.key": {
+        "type": "nested single",
+        "computed": true
+      },
+      "isis.hello_auth.key.is_encrypted": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis.hello_auth.key.value": {
+        "type": "tftypes.String",
+        "computed": true,
+        "sensitive": true
+      },
+      "isis.hello_auth.key_id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis.hello_auth.type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis.l1metric": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis.l1metric_auto_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "onboarding_isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "voice": {
+        "type": "nested single",
+        "computed": true
+      },
+      "voice.cvid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "voice.dot1x_lldp_auth_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "voice.isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "wait_interval": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
+    "fe_autosense_port": {
+      "enable": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "nsi": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "port": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "wait_interval": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
+    "fe_autosense_port_states": {
+      "autosense_port_states": {
+        "type": "nested set",
+        "computed": true
+      },
+      "autosense_port_states.port_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "autosense_port_states.state": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_autosense_ports": {
+      "autosense_ports": {
+        "type": "nested set",
+        "computed": true
+      },
+      "autosense_ports.port_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "autosense_ports.port_settings": {
+        "type": "nested single",
+        "computed": true
+      },
+      "autosense_ports.port_settings.enable": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "autosense_ports.port_settings.nsi": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "autosense_ports.port_settings.wait_interval": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
+    "fe_ethernet_eee_states": {
+      "ethernet_eee_states": {
+        "type": "nested set",
+        "computed": true
+      },
+      "ethernet_eee_states.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_eee_states.settings": {
+        "type": "nested single",
+        "computed": true
+      },
+      "ethernet_eee_states.settings.eee_rx_duration": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_eee_states.settings.eee_rx_events_count": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_eee_states.settings.eee_status": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_eee_states.settings.eee_tx_duration": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_eee_states.settings.eee_tx_events_count": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
+    "fe_ethernet_interface": {
+      "auto_advertisements_list": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      },
+      "auto_negotiation_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "channelized": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "debounce_timer": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "description": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "duplex": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "eee": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "fec": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "flex_uni": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "flow_control": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ip_arp_inspection_trusted": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "native_vlan": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "port": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "port_locked_for_config_change": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "port_mode": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "speed": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_ethernet_interface_state": {
+      "cong_pkts": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "connector_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "if_index": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "local_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "mac_address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "oper_auto_negotiation": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "oper_duplex": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "oper_speed": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "oper_state": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "port": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "rate_limit_drop_counter": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "silkscreen_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "transceiver_cable_length": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "transceiver_speed": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "transceiver_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "utilization": {
+        "type": "nested single",
+        "computed": true
+      },
+      "utilization.rx": {
+        "type": "nested single",
+        "computed": true
+      },
+      "utilization.rx.avg": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "utilization.rx.max": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "utilization.rx.min": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "utilization.tx": {
+        "type": "nested single",
+        "computed": true
+      },
+      "utilization.tx.avg": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "utilization.tx.max": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "utilization.tx.min": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
+    "fe_ethernet_interfaces": {
+      "ethernet_interfaces": {
+        "type": "nested set",
+        "computed": true
+      },
+      "ethernet_interfaces.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces.settings": {
+        "type": "nested single",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.auto_advertisements_list": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.auto_negotiation_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.channelized": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.debounce_timer": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.description": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.duplex": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.eee": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.fec": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.flex_uni": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.flow_control": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.ip_arp_inspection_trusted": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.native_vlan": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.partition": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.port_locked_for_config_change": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.port_mode": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.speed": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces.settings.vim_group_speed_only": {
+        "type": "tftypes.Bool",
+        "computed": true
+      }
+    },
+    "fe_ethernet_interfaces_state": {
+      "ethernet_interfaces_state": {
+        "type": "nested set",
+        "computed": true
+      },
+      "ethernet_interfaces_state.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings": {
+        "type": "nested single",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.cong_pkts": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.connector_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.if_index": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.local_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.mac_address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.oper_auto_negotiation": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.oper_duplex": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.oper_speed": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.oper_state": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.rate_limit_drop_counter": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.silkscreen_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.transceiver_cable_length": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.transceiver_speed": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.transceiver_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.utilization": {
+        "type": "nested single",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.utilization.rx": {
+        "type": "nested single",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.utilization.rx.avg": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.utilization.rx.max": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.utilization.rx.min": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.utilization.tx": {
+        "type": "nested single",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.utilization.tx.avg": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.utilization.tx.max": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_interfaces_state.settings.utilization.tx.min": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
+    "fe_ethernet_link_flap_detection": {
+      "disable_port": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "generate_trap": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "interval": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "threshold": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
+    "fe_ethernet_link_flap_detection_state": {
+      "ethernet_link_flap_detection_state": {
+        "type": "nested set",
+        "computed": true
+      },
+      "ethernet_link_flap_detection_state.current_link_flaps": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_link_flap_detection_state.enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ethernet_link_flap_detection_state.last_link_flap_time": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_link_flap_detection_state.port": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_link_flap_detection_state.port_admin_state": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ethernet_link_flap_detection_state.threshold_exceeded": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ethernet_link_flap_detection_state.total_link_flaps": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
+    "fe_ethernet_port_global": {
+      "advanced_feature_bandwidth_reservation": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "advanced_feature_bandwidth_reservation_status": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "flow_control_mode": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "flow_control_mode_oper_status": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "global_port_locked_for_config_change": {
+        "type": "tftypes.Bool",
+        "computed": true
+      }
+    },
+    "fe_isis_global_settings": {
+      "isis_global_settings": {
+        "type": "nested set",
+        "computed": true
+      },
+      "isis_global_settings.area_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.area_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.area_vnode_nickname": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.area_vnode_sys_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.area_vnode_sys_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.backbone_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_global_settings.ip_source_address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.ip_tunnel_overlay_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_global_settings.ip_tunnel_source_address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.ip_tunnel_vrf": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.manual_area_address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.spbm": {
+        "type": "nested single",
+        "computed": true
+      },
+      "isis_global_settings.spbm.id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_global_settings.spbm.ip_shortcut_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_global_settings.spbm.ipv6shortcut_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_global_settings.spbm.lsdb_trap_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_global_settings.spbm.multicast_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_global_settings.spbm.multicast_fwd_cache_timeout": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_global_settings.spbm.node_nickname": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.spbm.origin": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.spbm.primary_vlan": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_global_settings.spbm.stp_multihoming": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_global_settings.spbm.vlans": {
+        "type": "tftypes.List[tftypes.Number]",
+        "computed": true
+      },
+      "isis_global_settings.sys_admin_state": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.sys_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_global_settings.sys_level_set_overload_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_global_settings.sys_level_set_overload_threshold": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_global_settings.sys_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "peer_ip_address": {
+        "type": "nested single",
+        "computed": true
+      },
+      "peer_ip_address.address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "peer_ip_address.ip_address_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "peer_sys_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vist_vlan_id": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
+    "fe_lag": {
+      "dynamic": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "flex_uni": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "id": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "lacp_key": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "load_balance_algo": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "member_ports": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      },
+      "mode": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "origin": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_lag_state": {
+      "id": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "member_ports": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_lag_states": {
+      "lag_states": {
+        "type": "nested set",
+        "computed": true
+      },
+      "lag_states.lag_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "lag_states.member_ports": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      },
+      "lag_states.name": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_lags": {
+      "lags": {
+        "type": "nested set",
+        "computed": true
+      },
+      "lags.dynamic": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "lags.flex_uni": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "lags.lacp_key": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "lags.lag_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "lags.load_balance_algo": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "lags.member_ports": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      },
+      "lags.mode": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "lags.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "lags.origin": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_openapi_state": {
+      "application_version": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "schema_version": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_spbm_global_settings": {
+      "enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "nickname_server_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "nickname_server_prefix": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "spbm_config_mode": {
+        "type": "tftypes.Bool",
+        "computed": true
+      }
+    },
+    "fe_spbm_instance": {
+      "spbm_id": {
+        "type": "tftypes.Number",
+        "required": true
+      },
+      "spbm_instance": {
+        "type": "nested set",
+        "computed": true
+      },
+      "spbm_instance.area_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "spbm_instance.id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "spbm_instance.ip_shortcut_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "spbm_instance.ipv6shortcut_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "spbm_instance.lsdb_trap_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "spbm_instance.multicast_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "spbm_instance.multicast_fwd_cache_timeout": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "spbm_instance.node_nickname": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "spbm_instance.origin": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "spbm_instance.primary_vlan": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "spbm_instance.stp_multihoming": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "spbm_instance.vlans": {
+        "type": "tftypes.List[tftypes.Number]",
+        "computed": true
+      }
+    },
+    "fe_vlan": {
+      "address_list": {
+        "type": "nested list",
+        "computed": true
+      },
+      "address_list.address": {
+        "type": "nested single",
+        "computed": true
+      },
+      "address_list.address.address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "address_list.address.ip_address_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "address_list.address.mask_length": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "address_list.dynamic": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "address_list.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "dhcp_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "dynamic": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "id": {
+        "type": "tftypes.Number",
+        "required": true
+      },
+      "ip_arp_inspection_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ip_interface_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "is_mgmt_interface": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isid_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "l3mtu": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "mvpn_isid": {
+        "type": "nested single",
+        "computed": true
+      },
+      "mvpn_isid.isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "mvpn_isid.mac_offset": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "protocol": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "secondary_id_list": {
+        "type": "tftypes.List[tftypes.Number]",
+        "computed": true
+      },
+      "spb_mcast_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "stp_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "tagged_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "tagged_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "tagged_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "untagged_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "untagged_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "untagged_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlan_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vr_name": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_vlan_state": {
+      "active_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "active_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "active_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "blocked_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "blocked_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "blocked_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "dynamic_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "dynamic_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "dynamic_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "id": {
+        "type": "tftypes.Number",
+        "required": true
+      },
+      "ip_arp_inspection_origin": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "member_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "member_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "member_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "state": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "up_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "up_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "up_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_vlans": {
+      "page_size": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "start": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "vlans": {
+        "type": "nested set",
+        "computed": true
+      },
+      "vlans.address_list": {
+        "type": "nested list",
+        "computed": true
+      },
+      "vlans.address_list.address": {
+        "type": "nested single",
+        "computed": true
+      },
+      "vlans.address_list.address.address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.address_list.address.ip_address_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.address_list.address.mask_length": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "vlans.address_list.dynamic": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "vlans.address_list.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.dhcp_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "vlans.dynamic": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "vlans.id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "vlans.ip_arp_inspection_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "vlans.ip_interface_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "vlans.is_mgmt_interface": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "vlans.l3mtu": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "vlans.mvpn_isid": {
+        "type": "nested single",
+        "computed": true
+      },
+      "vlans.mvpn_isid.isid": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "vlans.mvpn_isid.mac_offset": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "vlans.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.protocol": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.secondary_id_list": {
+        "type": "tftypes.List[tftypes.Number]",
+        "computed": true
+      },
+      "vlans.spb_mcast_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "vlans.stp_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.tagged_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "vlans.tagged_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.tagged_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.untagged_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "vlans.untagged_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.untagged_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.vlan_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans.vr_name": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_vlans_state": {
+      "vlans_state": {
+        "type": "nested set",
+        "computed": true
+      },
+      "vlans_state.active_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "vlans_state.active_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.active_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.blocked_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "vlans_state.blocked_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.blocked_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.dynamic_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "vlans_state.dynamic_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.dynamic_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.ip_arp_inspection_origin": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.member_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "vlans_state.member_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.member_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.state": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.up_interfaces": {
+        "type": "nested list",
+        "computed": true
+      },
+      "vlans_state.up_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.up_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "vlans_state.vlan_id": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    }
+  },
+  "provider": {
+    "fe": {
+      "base_path": {
+        "type": "tftypes.String",
+        "optional": true
+      },
+      "ca_cert": {
+        "type": "tftypes.String",
+        "optional": true
+      },
+      "debug": {
+        "type": "tftypes.Bool",
+        "optional": true
+      },
+      "debug_lvl": {
+        "type": "tftypes.Number",
+        "optional": true
+      },
+      "host": {
+        "type": "tftypes.String",
+        "optional": true
+      },
+      "insecure": {
+        "type": "tftypes.Bool",
+        "optional": true
+      },
+      "max_concurrent_requests": {
+        "type": "tftypes.Number",
+        "optional": true
+      },
+      "password": {
+        "type": "tftypes.String",
+        "optional": true,
+        "sensitive": true
+      },
+      "retries": {
+        "type": "tftypes.Number",
+        "optional": true
+      },
+      "timeout": {
+        "type": "tftypes.Number",
+        "optional": true
+      },
+      "token": {
+        "type": "tftypes.String",
+        "optional": true,
+        "sensitive": true
+      },
+      "token_ttl": {
+        "type": "tftypes.Number",
+        "optional": true
+      },
+      "username": {
+        "type": "tftypes.String",
+        "optional": true
+      }
+    }
+  },
+  "resource": {
+    "fe_autosense": {
+      "access_diffserv_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "auto_mlt_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "data_isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "dhcp_detection_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "dot1p_override_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "dot1x_multihost": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "dot1x_multihost.eap_mac_max": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "dot1x_multihost.mac_max": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "dot1x_multihost.non_eap_mac_max": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.auth_key": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.auth_key.is_encrypted": {
+        "type": "tftypes.Bool",
+        "required": true
+      },
+      "fabric_attach.auth_key.value": {
+        "type": "tftypes.String",
+        "required": true,
+        "sensitive": true
+      },
+      "fabric_attach.camera": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.camera.dot1x_status": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.camera.isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.msg_auth_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.ovs": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.ovs.isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.ovs.status": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.proxy": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.proxy.auth_force_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.proxy.mgmt_cvid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.proxy.mgmt_isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.proxy.no_auth_isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.proxy.ring_mgmt_cvid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.proxy.ring_mgmt_isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.wap_type1": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.wap_type1.isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "fabric_attach.wap_type1.status": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "isis": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "isis.hello_auth": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "isis.hello_auth.key": {
+        "type": "nested single",
+        "required": true
+      },
+      "isis.hello_auth.key.is_encrypted": {
+        "type": "tftypes.Bool",
+        "required": true
+      },
+      "isis.hello_auth.key.value": {
+        "type": "tftypes.String",
+        "required": true,
+        "sensitive": true
+      },
+      "isis.hello_auth.key_id": {
+        "type": "tftypes.Number",
+        "required": true
+      },
+      "isis.hello_auth.type": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "isis.l1metric": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "isis.l1metric_auto_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "onboarding_isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "voice": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "voice.cvid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "voice.dot1x_lldp_auth_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "voice.isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "wait_interval": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_autosense_port": {
+      "enable": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "nsi": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "port": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "wait_interval": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_ethernet_interface": {
+      "auto_advertisements_list": {
+        "type": "tftypes.List[tftypes.String]",
+        "optional": true,
+        "computed": true
+      },
+      "auto_negotiation_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "channelized": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "debounce_timer": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "description": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "duplex": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "eee": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "fec": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "flex_uni": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "flow_control": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "ip_arp_inspection_trusted": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "native_vlan": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "port": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "port_locked_for_config_change": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "port_mode": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "speed": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_ethernet_link_flap_detection": {
+      "disable_port": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "generate_trap": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "interval": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "threshold": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_ethernet_port_global": {
+      "advanced_feature_bandwidth_reservation": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "advanced_feature_bandwidth_reservation_status": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "flow_control_mode": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "flow_control_mode_oper_status": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "global_port_locked_for_config_change": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_isis_global_settings": {
+      "area_name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "area_type": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "area_vnode_nickname": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "area_vnode_sys_id": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "area_vnode_sys_name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "backbone_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "ip_source_address": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "ip_tunnel_overlay_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "ip_tunnel_source_address": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "ip_tunnel_vrf": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "manual_area_address": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "peer_ip_address": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "peer_ip_address.address": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "peer_ip_address.ip_address_type": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "peer_sys_id": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "sys_admin_state": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "sys_id": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "sys_level_set_overload_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "sys_level_set_overload_threshold": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "sys_name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "vist_vlan_id": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_lag": {
+      "dynamic": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "flex_uni": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "id": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "lacp_key": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "load_balance_algo": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "member_ports": {
+        "type": "tftypes.List[tftypes.String]",
+        "optional": true,
+        "computed": true
+      },
+      "mode": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "origin": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_spbm_global_settings": {
+      "enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "nickname_server_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "nickname_server_prefix": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "spbm_config_mode": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_spbm_instance": {
+      "area_type": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "id": {
+        "type": "tftypes.Number",
+        "required": true
+      },
+      "ip_shortcut_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "ipv6shortcut_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "lsdb_trap_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "multicast_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "multicast_fwd_cache_timeout": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "node_nickname": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "origin": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "primary_vlan": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "stp_multihoming": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "vlans": {
+        "type": "tftypes.Set[tftypes.Number]",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_vlan": {
+      "address_list": {
+        "type": "nested list",
+        "optional": true,
+        "computed": true
+      },
+      "address_list.address": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "address_list.address.address": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "address_list.address.ip_address_type": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "address_list.address.mask_length": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "address_list.dynamic": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "address_list.name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "dhcp_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "dynamic": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "id": {
+        "type": "tftypes.Number",
+        "required": true
+      },
+      "ip_arp_inspection_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "ip_interface_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "is_mgmt_interface": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "isid": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "isid_name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "l3mtu": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "mvpn_isid": {
+        "type": "nested single",
+        "optional": true,
+        "computed": true
+      },
+      "mvpn_isid.isid": {
+        "type": "tftypes.Number",
+        "required": true
+      },
+      "mvpn_isid.mac_offset": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "protocol": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "secondary_id_list": {
+        "type": "tftypes.List[tftypes.Number]",
+        "optional": true,
+        "computed": true
+      },
+      "spb_mcast_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "stp_name": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "tagged_interfaces": {
+        "type": "nested list",
+        "optional": true,
+        "computed": true
+      },
+      "tagged_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "tagged_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "untagged_interfaces": {
+        "type": "nested list",
+        "optional": true,
+        "computed": true
+      },
+      "untagged_interfaces.interface_name": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "untagged_interfaces.interface_type": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "vlan_type": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "vr_name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      }
+    }
+  }
+}

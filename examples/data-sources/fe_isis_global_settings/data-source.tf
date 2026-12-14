@@ -1,0 +1,1 @@
+data "fe_isis_global_settings" "this" {}

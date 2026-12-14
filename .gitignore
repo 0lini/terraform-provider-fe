@@ -1,0 +1,25 @@
+# Build output
+bin/
+dist/
+*.exe
+*.dll
+*.test
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+example.tf
+
+# Editors and OS
+.idea
+*.iml
+.vscode/
+*.swp
+*~
+.DS_Store
+*.bak
+*.backup
+*.log

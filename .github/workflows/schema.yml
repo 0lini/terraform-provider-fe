@@ -1,0 +1,71 @@
+name: Schema
+
+# Lists the schema changes in a pull request that break existing
+# configurations or state (removed or retyped attributes, attributes that
+# become required, read-only or sensitive, ...). It fails on any of them unless
+# the pull request has the "breaking-change" label, so a breaking change is
+# always a deliberate decision. Until the first release, changes in place are
+# allowed (CONTRIBUTING.md): add the label.
+on:
+  pull_request:
+    # edited: a pull request moved to another target branch is compared again.
+    # Title and description edits also send "edited". The job still runs for
+    # them: a skipped job counts as passed, so skipping would let a metadata
+    # edit replace a failed check on the same commit.
+    types: [opened, synchronize, reopened, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  breaking-changes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Schema snapshot of the target branch
+        id: base
+        env:
+          # Passed as a variable, never written into the script: a branch name
+          # may contain shell syntax ($, backquotes) that would change the ref.
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          # Only a target branch without the file skips the comparison; a
+          # target branch that cannot be found is an error, not a pass.
+          if ! git rev-parse --verify --quiet "refs/remotes/origin/$BASE_REF^{commit}" > /dev/null; then
+            echo "::error::Target branch origin/$BASE_REF not found."
+            exit 2
+          fi
+          if git cat-file -e "refs/remotes/origin/$BASE_REF:schema/provider.json" 2>/dev/null; then
+            git show "refs/remotes/origin/$BASE_REF:schema/provider.json" > "$RUNNER_TEMP/base.json"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The target branch has no schema/provider.json yet; nothing to compare."
+          fi
+      - name: Breaking changes
+        if: steps.base.outputs.found == 'true'
+        env:
+          ALLOWED: ${{ contains(github.event.pull_request.labels.*.name, 'breaking-change') }}
+        run: |
+          # Built, not run with `go run`, which reports every failure as status 1.
+          # Exit status: 0 no breaking change, 1 breaking changes, 2 error.
+          go build -o "$RUNNER_TEMP/schemasnapshot" ./internal/schemasnapshot/cmd/schemasnapshot
+          set +e
+          "$RUNNER_TEMP/schemasnapshot" -base "$RUNNER_TEMP/base.json"
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$status" -eq 1 ] && [ "$ALLOWED" = "true" ]; then
+            echo "::warning::Breaking schema changes accepted by the breaking-change label."
+            exit 0
+          fi
+          if [ "$status" -eq 1 ]; then
+            echo "::error::Breaking schema changes. Add the breaking-change label if they are intended."
+          fi
+          exit "$status"
