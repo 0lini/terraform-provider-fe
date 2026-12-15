@@ -1,0 +1,72 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+provider:
+  name: fe
+
+resources:
+  lag:
+    create:
+      path: /v0/configuration/lag
+      method: POST
+    read:
+      path: /v0/configuration/lag/{lag_id}
+      method: GET
+    update:
+      path: /v0/configuration/lag/{lag_id}
+      method: PATCH
+    delete:
+      path: /v0/configuration/lag/{lag_id}
+      method: DELETE
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - lagId
+      attributes:
+        aliases:
+          lag_id: id
+
+data_sources:
+  lags:
+    read:
+      path: /v0/configuration/lag
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  lag:
+    read:
+      path: /v0/configuration/lag/{lag_id}
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - lagId
+      attributes:
+        aliases:
+          lag_id: id
+
+  lag_states:
+    read:
+      path: /v0/state/lag
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  lag_state:
+    read:
+      path: /v0/state/lag/{lag_id}
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      attributes:
+        aliases:
+          lag_id: id

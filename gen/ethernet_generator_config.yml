@@ -1,0 +1,132 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+provider:
+  name: fe
+
+resources:
+  ethernet_port_global:
+    create:
+      path: /v0/configuration/ports/global
+      method: PATCH
+    read:
+      path: /v0/configuration/ports/global
+      method: GET
+    update:
+      path: /v0/configuration/ports/global
+      method: PATCH
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  ethernet_interface:
+    create:
+      path: /v0/configuration/ports/{port}
+      method: PATCH
+    read:
+      path: /v0/configuration/ports/{port}
+      method: GET
+    update:
+      path: /v0/configuration/ports/{port}
+      method: PATCH
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - jumboEnable
+
+  link_flap_detection:
+    create:
+      path: /v0/configuration/link-flap-detect/global
+      method: PATCH
+    read:
+      path: /v0/configuration/link-flap-detect
+      method: GET
+    update:
+      path: /v0/configuration/link-flap-detect/global
+      method: PATCH
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - generateLog
+      - portDisableTimeout
+      - portSettings
+
+data_sources:
+  ethernet_interfaces:
+    read:
+      path: /v0/configuration/ports
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - jumboEnable
+
+  ethernet_port_global:
+    read:
+      path: /v0/configuration/ports/global
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  ethernet_interface:
+    read:
+      path: /v0/configuration/ports/{port}
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - jumboEnable
+
+  ethernet_eee_states:
+    read:
+      path: /v0/state/eee/ports
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  ethernet_link_flap_detection:
+    read:
+      path: /v0/configuration/link-flap-detect
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  ethernet_link_flap_detection_state:
+    read:
+      path: /v0/state/link-flap-detect
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+
+  ethernet_interface_state:
+    read:
+      path: /v1/state/ports/{port}
+      method: GET
+  
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+  ethernet_interfaces_state:
+    read:
+      path: /v1/state/ports
+      method: GET
+  
+    schema:
+      ignores:
+      - debug
+      - debugLvl

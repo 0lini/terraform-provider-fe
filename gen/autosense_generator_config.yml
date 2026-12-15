@@ -1,0 +1,76 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+provider:
+  name: fe
+  
+resources:
+
+  autosense:
+    create:
+      path: /v0/configuration/autosense
+      method: PATCH
+    read:
+      path: /v0/configuration/autosense
+      method: GET
+    update:
+      path: /v0/configuration/autosense
+      method: PATCH
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  autosense_port:
+    create:
+      path: /v0/configuration/autosense/port/{port}
+      method: PATCH
+    read:
+      path: /v0/configuration/autosense/port/{port}
+      method: GET
+    update:
+      path: /v0/configuration/autosense/port/{port}
+      method: PATCH
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+
+data_sources:
+  autosense:
+    read:
+      path: /v0/configuration/autosense
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  autosense_ports:
+    read:
+      path: /v0/configuration/autosense/ports
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  autosense_port:
+    read:
+      path: /v0/configuration/autosense/port/{port}
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+
+  autosense_port_states:
+    read:
+      path: /v0/state/autosense/ports
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl

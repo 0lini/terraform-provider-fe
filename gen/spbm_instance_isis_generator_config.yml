@@ -1,0 +1,60 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+provider:
+  name: fe
+
+resources:
+  spbm_instance:
+    create:
+      path: /v0/configuration/spbm/isis/areas/{isis_area_type}
+      method: POST
+    read:
+      path: /v0/configuration/spbm/isis/{spbm_id}
+      method: GET
+    update:
+      path: /v0/configuration/spbm/isis/{spbm_id}/areas/{isis_area_type}
+      method: PATCH
+    delete:
+      path: /v0/configuration/spbm/isis/{spbm_id}/areas/{isis_area_type}
+      method: DELETE
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+  
+  isis_global_settings:
+    create:
+      path: /v0/configuration/spbm/isis/areas/{isis_area_type}
+      method: PATCH
+    read:
+      path: /v0/configuration/spbm/isis
+      method: GET
+    update: 
+      path: /v0/configuration/spbm/isis/areas/{isis_area_type}
+      method: PATCH
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+
+data_sources:
+  spbm_instance:
+    read:
+      path: /v0/configuration/spbm/isis/{spbm_id}
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+  isis_global_settings:
+    read:
+      path: /v0/configuration/spbm/isis
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+  
+

@@ -1,0 +1,1 @@
+terraform import fe_spbm_global_settings.this global

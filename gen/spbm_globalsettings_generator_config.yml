@@ -1,0 +1,33 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+provider:
+  name: fe
+
+resources:
+  spbm_global_settings:
+    create:
+      path: /v0/configuration/spbm
+      method: patch
+    read:
+      path: /v0/configuration/spbm
+      method: GET
+    update:
+      path: /v0/configuration/spbm
+      method: PATCH
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+
+data_sources:
+  spbm_global_settings:
+    read:
+      path: /v0/configuration/spbm
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+

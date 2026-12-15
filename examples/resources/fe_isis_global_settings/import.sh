@@ -1,0 +1,2 @@
+terraform import fe_isis_global_settings.home HOME
+terraform import fe_isis_global_settings.remote REMOTE
