@@ -86,6 +86,15 @@ In that copy, resolve local references and flatten only the compositions require
 
 Validate the YAML, then rerun `tfplugin-openapi` with the modified file as its final argument. Retain the modified input here so regeneration remains auditable.
 
+#### IS-IS ports
+
+`isis_port_generator_config.yml` needs these edits in the modified input:
+
+- Resolve the references and flatten the `allOf` in `IsisCircuitPortCreateObject`, `IsisCircuitAllObject`, `IsisCircuitSettingsList`, `IsisCircuitSettingsPortList` and `IsisCircuitStatePortList`, including their items and nested objects.
+- In the state, rename `adjancenciesNum` and `adjancenciesUpNum` to `adjacenciesNum` and `adjacenciesUpNum`. The API misspells them; `isisPortNames` maps the attributes back to the API names.
+
+The OpenAPI allows keys of 255 characters, Fabric Engine 9.4.0.0 at most 16. The handwritten schema of `fe_isis_port` enforces that.
+
 ## 4. Generate Framework Schemas and Models
 
 `tfplugin-framework` reads the exact JSON file produced and reviewed above and generates files which contain schemas for the objects defined in the generator config:

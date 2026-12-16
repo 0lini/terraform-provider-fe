@@ -1,0 +1,66 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+# Requires a modified OpenAPI input: the IS-IS circuit schemas are nested allOf
+# compositions. See "IS-IS ports" in README.md for the exact edits.
+
+provider:
+  name: fe
+
+resources:
+  isis_port:
+    create:
+      path: /v0/configuration/spbm/isis/ports
+      method: POST
+    read:
+      path: /v0/configuration/spbm/isis/ports/{port}
+      method: GET
+    update:
+      path: /v0/configuration/spbm/isis/ports/{port}/areas/{isis_area_type}
+      method: PATCH
+    delete:
+      path: /v0/configuration/spbm/isis/ports/{port}/areas/{isis_area_type}
+      method: DELETE
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - areaType
+      - isis_area_type
+      - isis_port
+      - l1ISPriority
+      - authKey.isEncrypted
+      - spbm.enabled
+      - spbm.interfaceType
+      - spbm.l1MetricOperational
+      - spbm.origin
+
+data_sources:
+  isis_port:
+    read:
+      path: /v0/configuration/spbm/isis/ports/{port}
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - authKey # only returned masked
+
+  isis_ports:
+    read:
+      path: /v0/configuration/spbm/isis/ports
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - authKey # only returned masked
+
+  isis_ports_state:
+    read:
+      path: /v0/state/spbm/isis/ports
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl

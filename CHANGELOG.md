@@ -1,3 +1,12 @@
+## Unreleased
+
+FEATURES:
+
+* **New Resource:** `fe_isis_port`
+* **New Data Source:** `fe_isis_port`
+* **New Data Source:** `fe_isis_ports`
+* **New Data Source:** `fe_isis_ports_state`
+
 ## 1.0.0
 
 FEATURES:

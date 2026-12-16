@@ -96,6 +96,7 @@ type Device struct {
 	portVLANs     map[string][]int64
 	portGlobal    map[string]any
 	linkFlap      map[string]any
+	isisPorts     map[string]map[string]any
 	faults        []fault
 	version       string
 }
@@ -126,6 +127,7 @@ func New(t testing.TB) *Device {
 		portVLANs:     map[string][]int64{},
 		portGlobal:    PortGlobalDefaults(),
 		linkFlap:      LinkFlapDefaults(),
+		isisPorts:     map[string]map[string]any{},
 	}
 	for port := 1; port <= 48; port++ {
 		d.ports["1:"+strconv.Itoa(port)] = AutosensePortDefaults()
@@ -467,6 +469,7 @@ func (d *Device) route(w http.ResponseWriter, method, path string, body []byte) 
 	case path == "/v0/state/autosense/ports" && method == http.MethodGet:
 		d.listAutosensePortStates(w)
 	case d.routeEthernet(w, method, path, body): // served there
+	case d.routeIsisPort(w, method, path, body): // served there
 	default:
 		writeError(w, http.StatusNotFound, path, "no such endpoint")
 	}

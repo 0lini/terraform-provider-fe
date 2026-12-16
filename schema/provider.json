@@ -914,6 +914,172 @@
         "computed": true
       }
     },
+    "fe_isis_port": {
+      "isis_port": {
+        "type": "nested set",
+        "computed": true
+      },
+      "isis_port.area_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_port.auth_key_id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_port.auth_key_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_port.enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_port.l1hello_multiplier": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_port.l1hello_timer": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_port.l1ispriority": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_port.spbm": {
+        "type": "nested single",
+        "computed": true
+      },
+      "isis_port.spbm.enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_port.spbm.id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_port.spbm.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_port.spbm.l1metric": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_port.spbm.l1metric_auto": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_port.spbm.l1metric_operational": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_port.spbm.origin": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "port": {
+        "type": "tftypes.String",
+        "required": true
+      }
+    },
+    "fe_isis_ports": {
+      "isis_ports": {
+        "type": "nested set",
+        "computed": true
+      },
+      "isis_ports.area_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_ports.auth_key_id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_ports.auth_key_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_ports.enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_ports.l1hello_multiplier": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_ports.l1hello_timer": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_ports.l1ispriority": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_ports.port": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_ports.spbm": {
+        "type": "nested single",
+        "computed": true
+      },
+      "isis_ports.spbm.enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_ports.spbm.id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_ports.spbm.interface_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_ports.spbm.l1metric": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_ports.spbm.l1metric_auto": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_ports.spbm.l1metric_operational": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_ports.spbm.origin": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_isis_ports_state": {
+      "isis_ports_state": {
+        "type": "nested set",
+        "computed": true
+      },
+      "isis_ports_state.adjacencies_num": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_ports_state.adjacencies_up_num": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "isis_ports_state.area_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "isis_ports_state.enabled_operational": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "isis_ports_state.port": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
     "fe_lag": {
       "dynamic": {
         "type": "tftypes.Bool",
@@ -2078,6 +2244,63 @@
       },
       "vist_vlan_id": {
         "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_isis_port": {
+      "auth_key": {
+        "type": "nested single",
+        "optional": true
+      },
+      "auth_key.value": {
+        "type": "tftypes.String",
+        "required": true,
+        "sensitive": true
+      },
+      "auth_key_id": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "auth_key_type": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "required": true
+      },
+      "l1hello_multiplier": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "l1hello_timer": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "port": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "spbm": {
+        "type": "nested single",
+        "required": true
+      },
+      "spbm.id": {
+        "type": "tftypes.Number",
+        "required": true
+      },
+      "spbm.l1metric": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "spbm.l1metric_auto": {
+        "type": "tftypes.Bool",
         "optional": true,
         "computed": true
       }
