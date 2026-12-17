@@ -1,0 +1,39 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+# Needs the same modified OpenAPI input as isis_port_generator_config.yml, see
+# "IS-IS ports and LAGs" in README.md. fe_isis_lag uses the generated schema of
+# fe_isis_port, because the API has the same settings for both.
+
+provider:
+  name: fe
+
+data_sources:
+  isis_lag:
+    read:
+      path: /v0/configuration/spbm/isis/lag/{lag_id}
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - authKey # only returned masked
+
+  isis_lags:
+    read:
+      path: /v0/configuration/spbm/isis/lag
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - authKey # only returned masked
+
+  isis_lags_state:
+    read:
+      path: /v0/state/spbm/isis/lag
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl

@@ -97,6 +97,7 @@ type Device struct {
 	portGlobal    map[string]any
 	linkFlap      map[string]any
 	isisPorts     map[string]map[string]any
+	isisLags      map[string]map[string]any
 	faults        []fault
 	version       string
 }
@@ -128,6 +129,7 @@ func New(t testing.TB) *Device {
 		portGlobal:    PortGlobalDefaults(),
 		linkFlap:      LinkFlapDefaults(),
 		isisPorts:     map[string]map[string]any{},
+		isisLags:      map[string]map[string]any{},
 	}
 	for port := 1; port <= 48; port++ {
 		d.ports["1:"+strconv.Itoa(port)] = AutosensePortDefaults()
@@ -469,7 +471,7 @@ func (d *Device) route(w http.ResponseWriter, method, path string, body []byte) 
 	case path == "/v0/state/autosense/ports" && method == http.MethodGet:
 		d.listAutosensePortStates(w)
 	case d.routeEthernet(w, method, path, body): // served there
-	case d.routeIsisPort(w, method, path, body): // served there
+	case d.routeIsis(w, method, path, body): // served there
 	default:
 		writeError(w, http.StatusNotFound, path, "no such endpoint")
 	}
@@ -667,6 +669,10 @@ func (d *Device) lagByID(w http.ResponseWriter, method, id string, body []byte) 
 		// VOSS cannot delete a flex-uni-enabled LAG (provider: delete).
 		if lag.FlexUni {
 			writeError(w, http.StatusBadRequest, path, "disable flex-uni before deleting the LAG")
+			return
+		}
+		if _, exists := d.isisLags[id]; exists { // Fabric Engine 9.4.0.0
+			writeError(w, http.StatusUnprocessableEntity, path, "Delete ISIS interface before delete MLT.")
 			return
 		}
 		delete(d.lags, id)

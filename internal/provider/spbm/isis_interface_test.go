@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -26,10 +27,16 @@ import (
 	gen "terraform-provider-fe/internal/provider/spbm/generated/resource_isis_port"
 )
 
-func TestIsisPortResourceSchema(t *testing.T) {
+func TestIsisInterfaceResourceSchemas(t *testing.T) {
+	t.Run("port", func(t *testing.T) { checkIsisInterfaceSchema(t, NewIsisPortResource(), "port") })
+	t.Run("lag", func(t *testing.T) { checkIsisInterfaceSchema(t, NewIsisLagResource(), "lag_id") })
+}
+
+func checkIsisInterfaceSchema(t *testing.T, instance resource.Resource, key string) {
+	t.Helper()
 	ctx := context.Background()
 	var response resource.SchemaResponse
-	NewIsisPortResource().Schema(ctx, resource.SchemaRequest{}, &response)
+	instance.Schema(ctx, resource.SchemaRequest{}, &response)
 	if diagnostics := response.Schema.ValidateImplementation(ctx); diagnostics.HasError() {
 		t.Fatal(diagnostics)
 	}
@@ -45,13 +52,13 @@ func TestIsisPortResourceSchema(t *testing.T) {
 		}
 	}
 	check("", response.Schema.Attributes)
-	for _, name := range []string{"port", "enabled", "spbm"} {
+	for _, name := range []string{key, "enabled", "spbm"} {
 		if !response.Schema.Attributes[name].IsRequired() {
 			t.Errorf("%s must be required", name)
 		}
 	}
-	key, ok := response.Schema.Attributes["auth_key"].(resourceschema.SingleNestedAttribute)
-	if !ok || key.Computed || !key.Attributes["value"].IsSensitive() {
+	authKey, ok := response.Schema.Attributes["auth_key"].(resourceschema.SingleNestedAttribute)
+	if !ok || authKey.Computed || !authKey.Attributes["value"].IsSensitive() {
 		t.Error("auth_key must not be computed, and its value must be sensitive")
 	}
 	spbm, ok := response.Schema.Attributes["spbm"].(resourceschema.SingleNestedAttribute)
@@ -63,11 +70,13 @@ func TestIsisPortResourceSchema(t *testing.T) {
 	}
 }
 
-// TestIsisPortDataSourceSchemas finds attributes without a description or an
+// TestIsisInterfaceDataSourceSchemas finds attributes without a description or an
 // API name.
-func TestIsisPortDataSourceSchemas(t *testing.T) {
+func TestIsisInterfaceDataSourceSchemas(t *testing.T) {
 	ctx := context.Background()
-	for _, factory := range []func() datasource.DataSource{NewIsisPortDataSource, NewIsisPortsDataSource, NewIsisPortsStateDataSource} {
+	for _, factory := range []func() datasource.DataSource{
+		NewIsisPortDataSource, NewIsisPortsDataSource, NewIsisPortsStateDataSource, NewIsisLagDataSource, NewIsisLagsDataSource, NewIsisLagsStateDataSource,
+	} {
 		var metadata datasource.MetadataResponse
 		factory().Metadata(ctx, datasource.MetadataRequest{}, &metadata)
 		var response datasource.SchemaResponse
@@ -79,7 +88,7 @@ func TestIsisPortDataSourceSchemas(t *testing.T) {
 		var check func(attributes map[string]datasourceschema.Attribute)
 		check = func(attributes map[string]datasourceschema.Attribute) {
 			for name, attribute := range attributes {
-				if attribute.GetMarkdownDescription() == "" || isisPortNames[name] == "" {
+				if attribute.GetMarkdownDescription() == "" || isisInterfaceNames[name] == "" {
 					t.Errorf("%s: %s has no description or API name", metadata.TypeName, name)
 				}
 				if nested, ok := attribute.(datasourceschema.SingleNestedAttribute); ok {
@@ -91,15 +100,27 @@ func TestIsisPortDataSourceSchemas(t *testing.T) {
 	}
 }
 
-func TestIsisPortImportID(t *testing.T) {
+func TestIsisInterfaceImportIDs(t *testing.T) {
 	ctx := context.Background()
-	var schema resource.SchemaResponse
-	NewIsisPortResource().Schema(ctx, resource.SchemaRequest{}, &schema)
-	for id, valid := range map[string]bool{"1:5": true, "1:5:2": true, "": false, "1/5": false, "mgmt": false, "1:5\n": false, "1:5/areas/HOME": false} {
-		response := resource.ImportStateResponse{State: tfsdk.State{Schema: schema.Schema, Raw: tftypes.NewValue(schema.Schema.Type().TerraformType(ctx), nil)}}
-		(&isisPortResource{}).ImportState(ctx, resource.ImportStateRequest{ID: id}, &response)
-		if response.Diagnostics.HasError() == valid {
-			t.Errorf("import ID %q: valid = %t, want %t", id, !valid, valid)
+	for _, test := range []struct {
+		factory func() resource.Resource
+		ids     map[string]bool
+	}{
+		{NewIsisPortResource, map[string]bool{"1:5": true, "1:5:2": true, "": false, "1/5": false, "mgmt": false, "1:5\n": false, "1:5/areas/HOME": false}},
+		{NewIsisLagResource, map[string]bool{"1": true, "99": true, "499": true, "512": true, "": false, "0": false, "01": false, "513": false, "600": false, "1:5": false, "10\n": false}},
+	} {
+		instance, ok := test.factory().(resource.ResourceWithImportState)
+		if !ok {
+			t.Fatal("the resource must support import")
+		}
+		var schema resource.SchemaResponse
+		instance.Schema(ctx, resource.SchemaRequest{}, &schema)
+		for id, valid := range test.ids {
+			response := resource.ImportStateResponse{State: tfsdk.State{Schema: schema.Schema, Raw: tftypes.NewValue(schema.Schema.Type().TerraformType(ctx), nil)}}
+			instance.ImportState(ctx, resource.ImportStateRequest{ID: id}, &response)
+			if response.Diagnostics.HasError() == valid {
+				t.Errorf("import ID %q: valid = %t, want %t", id, !valid, valid)
+			}
 		}
 	}
 }
@@ -127,33 +148,38 @@ func TestIsisPortKeyRefused(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	r := &isisPortResource{client: client.NewWithConfig(client.Config{Host: server.URL, Token: "token", Timeout: 5 * time.Second, MaxConcurrentRequests: 1})}
+	r, ok := NewIsisPortResource().(*isisInterfaceResource)
+	if !ok {
+		t.Fatal("unexpected resource type")
+	}
+	r.client = client.NewWithConfig(client.Config{Host: server.URL, Token: "token", Timeout: 5 * time.Second, MaxConcurrentRequests: 1})
 	var schema resource.SchemaResponse
 	r.Schema(ctx, resource.SchemaRequest{}, &schema)
-	model := func(key string) gen.IsisPortModel {
+	model := func(key string) isisInterfaceModel {
 		id, enabled, metric, auto := int64(1), true, int64(10), false
 		authID := int64(0)
-		return isisPortModel(ctx, types.StringValue("1:5"), &isisPortSettings{
+		return isisInterfaceState(ctx, types.StringValue("1:5"), &isisInterfaceSettings{
 			Enabled: &enabled, AuthKeyType: &[]string{"HMAC_MD5"}[0], AuthKeyID: &authID,
-			Spbm: &isisPortSpbmData{ID: &id, L1Metric: &metric, L1MetricAuto: &auto},
+			Spbm: &isisInterfaceSpbm{ID: &id, L1Metric: &metric, L1MetricAuto: &auto},
 		}, gen.NewAuthKeyValueMust(gen.AuthKeyValue{}.AttributeTypes(ctx), map[string]attr.Value{"value": types.StringValue(key)}))
 	}
 	state := tfsdk.State{Schema: schema.Schema, Raw: tftypes.NewValue(schema.Schema.Type().TerraformType(ctx), nil)}
-	plan := tfsdk.Plan(state)
-	if diagnostics := state.Set(ctx, model("old")); diagnostics.HasError() {
+	planned := state
+	if diagnostics := r.set(ctx, &state, model("old")); diagnostics.HasError() {
 		t.Fatal(diagnostics)
 	}
-	if diagnostics := plan.Set(ctx, model("new")); diagnostics.HasError() {
+	if diagnostics := r.set(ctx, &planned, model("new")); diagnostics.HasError() {
 		t.Fatal(diagnostics)
 	}
 	response := resource.UpdateResponse{State: state}
-	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: state}, &response)
+	r.Update(ctx, resource.UpdateRequest{Plan: tfsdk.Plan(planned), State: state}, &response)
 	errors := response.Diagnostics.Errors()
 	if len(errors) != 1 || !strings.Contains(errors[0].Detail(), "refused by the switch") || !strings.Contains(errors[0].Detail(), "runs without authentication") {
 		t.Fatalf("unexpected errors: %v", errors)
 	}
-	var result gen.IsisPortModel
-	if diagnostics := response.State.Get(ctx, &result); diagnostics.HasError() {
+	var diagnostics diag.Diagnostics
+	result := r.get(ctx, response.State, &diagnostics)
+	if diagnostics.HasError() {
 		t.Fatal(diagnostics)
 	}
 	if result.AuthKeyType.ValueString() != "NONE" || !result.AuthKey.IsNull() {

@@ -77,7 +77,7 @@ Required:
 Optional:
 
 - `l1metric` (Number) IS-IS level 1 metric of the port, 1 to 16777215. Setting it turns `l1metric_auto` off.
-- `l1metric_auto` (Boolean) Whether the switch sets the metric from the port speed. Cannot be combined with `l1metric`.
+- `l1metric_auto` (Boolean) Whether the switch sets the metric from the link speed. Cannot be combined with `l1metric`.
 
 
 <a id="nestedatt--auth_key"></a>

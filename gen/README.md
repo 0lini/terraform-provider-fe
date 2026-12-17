@@ -86,14 +86,14 @@ In that copy, resolve local references and flatten only the compositions require
 
 Validate the YAML, then rerun `tfplugin-openapi` with the modified file as its final argument. Retain the modified input here so regeneration remains auditable.
 
-#### IS-IS ports
+#### IS-IS ports and LAGs
 
-`isis_port_generator_config.yml` needs these edits in the modified input:
+`isis_port_generator_config.yml` and `isis_lag_generator_config.yml` need these edits in the modified input:
 
-- Resolve the references and flatten the `allOf` in `IsisCircuitPortCreateObject`, `IsisCircuitAllObject`, `IsisCircuitSettingsList`, `IsisCircuitSettingsPortList` and `IsisCircuitStatePortList`, including their items and nested objects.
-- In the state, rename `adjancenciesNum` and `adjancenciesUpNum` to `adjacenciesNum` and `adjacenciesUpNum`. The API misspells them; `isisPortNames` maps the attributes back to the API names.
+- Resolve the references and flatten the `allOf` in `IsisCircuitPortCreateObject`, `IsisCircuitAllObject`, `IsisCircuitSettingsList`, `IsisCircuitSettingsPortList`, `IsisCircuitStatePortList`, `IsisCircuitSettingsLagList` and `IsisCircuitStateLagList`, including their items and nested objects.
+- In the state, rename `adjancenciesNum` and `adjancenciesUpNum` to `adjacenciesNum` and `adjacenciesUpNum`. The API misspells them; `isisInterfaceNames` maps the attributes back to the API names.
 
-The OpenAPI allows keys of 255 characters, Fabric Engine 9.4.0.0 at most 16. The handwritten schema of `fe_isis_port` enforces that.
+The OpenAPI allows keys of 255 characters, Fabric Engine 9.4.0.0 at most 16. The handwritten schema enforces that.
 
 ## 4. Generate Framework Schemas and Models
 

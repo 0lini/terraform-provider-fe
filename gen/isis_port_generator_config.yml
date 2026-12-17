@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # Requires a modified OpenAPI input: the IS-IS circuit schemas are nested allOf
-# compositions. See "IS-IS ports" in README.md for the exact edits.
+# compositions. See "IS-IS ports and LAGs" in README.md for the exact edits.
 
 provider:
   name: fe

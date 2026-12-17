@@ -3,9 +3,13 @@
 FEATURES:
 
 * **New Resource:** `fe_isis_port`
+* **New Resource:** `fe_isis_lag`
 * **New Data Source:** `fe_isis_port`
 * **New Data Source:** `fe_isis_ports`
 * **New Data Source:** `fe_isis_ports_state`
+* **New Data Source:** `fe_isis_lag`
+* **New Data Source:** `fe_isis_lags`
+* **New Data Source:** `fe_isis_lags_state`
 
 ## 1.0.0
 

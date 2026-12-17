@@ -36,22 +36,22 @@ Read-Only:
 - `area_type` (String) IS-IS area, `HOME` or `REMOTE`.
 - `auth_key_id` (Number) Authentication key ID.
 - `auth_key_type` (String) Authentication of the hello packets: `NONE`, `SIMPLE`, `HMAC_MD5` or `HMAC_SHA_256`.
-- `enabled` (Boolean) Whether IS-IS is enabled on the port.
+- `enabled` (Boolean) Whether IS-IS is enabled on the interface.
 - `l1hello_multiplier` (Number) Number of missed hello packets after which a neighbor is declared down.
 - `l1hello_timer` (Number) Interval between hello packets in milliseconds.
 - `l1ispriority` (Number) Priority, only used on broadcast interfaces.
 - `port` (String) The name of the port, for example `1:5`.
-- `spbm` (Attributes) SPBM settings of the port. (see [below for nested schema](#nestedatt--isis_ports--spbm))
+- `spbm` (Attributes) SPBM settings of the interface. (see [below for nested schema](#nestedatt--isis_ports--spbm))
 
 <a id="nestedatt--isis_ports--spbm"></a>
 ### Nested Schema for `isis_ports.spbm`
 
 Read-Only:
 
-- `enabled` (Boolean) Whether SPBM is enabled on the port.
+- `enabled` (Boolean) Whether SPBM is enabled on the interface.
 - `id` (Number) ID of the SPBM instance.
 - `interface_type` (String) Interface type.
 - `l1metric` (Number) Configured IS-IS level 1 metric.
-- `l1metric_auto` (Boolean) Whether the switch sets the metric from the port speed.
+- `l1metric_auto` (Boolean) Whether the switch sets the metric from the link speed.
 - `l1metric_operational` (Number) IS-IS level 1 metric in use.
 - `origin` (String) Where the SPBM setting comes from: `CONFIG`, `AUTO_SENSE` or `DYNAMIC`.

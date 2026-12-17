@@ -10,11 +10,20 @@ import (
 	"strings"
 )
 
-// The IS-IS port behaviour was measured on Fabric Engine 9.4.0.0 (GNS3 image,
+// The IS-IS behaviour on ports and LAGs was measured on Fabric Engine 9.4.0.0 (GNS3 image,
 // OpenAPI 0.1.13.12), where it goes beyond the OpenAPI specification. Only the
 // HOME area and SPBM instance 1 exist.
 
-const isisPortsPath = "/v0/configuration/spbm/isis/ports"
+// isisKind is one of the two kinds of interfaces: ports and LAGs.
+type isisKind struct {
+	segment string // of the path
+	key     string // of the identifier in the body
+	circuit map[string]map[string]any
+}
+
+func (d *Device) isisKinds() []isisKind {
+	return []isisKind{{"ports", "port", d.isisPorts}, {"lag", "lagId", d.isisLags}}
+}
 
 // IsisPort returns the IS-IS settings of a port in the HOME area, with the key
 // in clear text.
@@ -39,69 +48,96 @@ func (d *Device) DeleteIsisPort(port string) {
 	delete(d.isisPorts, port)
 }
 
+// IsisLag returns the IS-IS settings of a LAG, like IsisPort.
+func (d *Device) IsisLag(id string) (map[string]any, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	settings, exists := d.isisLags[id]
+	return deepCopy(settings), exists
+}
+
+// PatchIsisLag changes IS-IS settings of a LAG without the device's checks.
+func (d *Device) PatchIsisLag(id string, settings map[string]any) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	merge(d.isisLags[id], settings)
+}
+
 var isisPortFields = map[string]any{
-	"port": "string", "areaType": "string", "enabled": "bool", "l1HelloMultiplier": "int", "l1HelloTimer": "int",
+	"port": "string", "lagId": "string", "areaType": "string", "enabled": "bool", "l1HelloMultiplier": "int", "l1HelloTimer": "int",
 	"authKeyType": "string", "authKeyId": "int", "authKey": map[string]any{"value": "string"},
 	"spbm": map[string]any{"id": "int", "l1Metric": "int", "l1MetricAuto": "bool"},
 }
 
-// routeIsisPort serves the IS-IS port endpoints and reports whether path is one.
-func (d *Device) routeIsisPort(w http.ResponseWriter, method, path string, body []byte) bool {
-	if path == "/v0/state/spbm/isis/ports" && method == http.MethodGet {
-		states := []any{}
-		for _, port := range slices.SortedFunc(maps.Keys(d.isisPorts), comparePortNumbers) {
-			// Every simulated port is down: no neighbors. The API misspells the names.
-			states = append(states, map[string]any{"port": port, "areaType": "HOME", "enabledOperational": false, "adjancenciesNum": 0, "adjancenciesUpNum": 0})
+// routeIsis serves the IS-IS interface endpoints and reports whether path is one.
+func (d *Device) routeIsis(w http.ResponseWriter, method, path string, body []byte) bool {
+	for _, kind := range d.isisKinds() {
+		if path == "/v0/state/spbm/isis/"+kind.segment && method == http.MethodGet {
+			states := []any{}
+			for _, id := range slices.SortedFunc(maps.Keys(kind.circuit), comparePortNumbers) {
+				// Every simulated port is down: no neighbors. The API misspells the names.
+				states = append(states, map[string]any{kind.key: id, "areaType": "HOME", "enabledOperational": false, "adjancenciesNum": 0, "adjancenciesUpNum": 0})
+			}
+			writeJSON(w, states)
+			return true
 		}
-		writeJSON(w, states)
-		return true
+		if rest, ok := strings.CutPrefix(path, "/v0/configuration/spbm/isis/"+kind.segment); ok && (rest == "" || rest[0] == '/') {
+			d.routeIsisInterface(w, kind, method, path, strings.TrimPrefix(rest, "/"), body)
+			return true
+		}
 	}
-	if path != isisPortsPath && !strings.HasPrefix(path, isisPortsPath+"/") {
-		return false
+	return false
+}
+
+// isisInterfaceExists reports whether the port or LAG exists.
+func (d *Device) isisInterfaceExists(kind isisKind, id string) bool {
+	if kind.key == "port" {
+		return d.ports[id] != nil
 	}
-	port, area, hasArea := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(path, isisPortsPath), "/"), "/areas/")
+	return d.lags[id] != nil
+}
+
+func (d *Device) routeIsisInterface(w http.ResponseWriter, kind isisKind, method, path, rest string, body []byte) {
+	id, area, hasArea := strings.Cut(rest, "/areas/")
+	settings, configured := kind.circuit[id]
 	switch {
-	case port == "" && method == http.MethodGet:
+	case id == "" && method == http.MethodGet:
 		result := []any{}
-		for _, name := range slices.SortedFunc(maps.Keys(d.isisPorts), comparePortNumbers) {
-			entry := d.isisPortJSON(name)
-			entry["port"] = name
+		for _, name := range slices.SortedFunc(maps.Keys(kind.circuit), comparePortNumbers) {
+			entry := isisPortJSON(kind.circuit[name])
+			entry[kind.key] = name
 			result = append(result, entry)
 		}
 		writeJSON(w, result)
-	case port == "" && method == http.MethodPost:
-		d.createIsisPort(w, path, body)
+	case id == "" && method == http.MethodPost:
+		d.createIsisInterface(w, kind, path, body)
 	case !hasArea && method == http.MethodGet:
-		if _, exists := d.ports[port]; !exists {
+		switch {
+		case !d.isisInterfaceExists(kind, id):
 			writeError(w, http.StatusNotFound, path, "Not Found")
-			return true
-		}
-		if _, exists := d.isisPorts[port]; !exists {
+		case !configured:
 			writeJSON(w, []any{})
-			return true
+		default:
+			writeJSON(w, []any{isisPortJSON(settings)})
 		}
-		writeJSON(w, []any{d.isisPortJSON(port)})
 	case hasArea && (method == http.MethodPatch || method == http.MethodDelete):
-		settings, exists := d.isisPorts[port]
-		if !exists || area != "HOME" {
-			writeError(w, http.StatusNotFound, path, "No ISIS circuit found on interface "+port+" and area "+area)
-			return true
-		}
-		if method == http.MethodDelete {
-			delete(d.isisPorts, port)
+		switch {
+		case !configured || area != "HOME":
+			writeError(w, http.StatusNotFound, path, "No ISIS circuit found on interface "+id+" and area "+area)
+		case method == http.MethodDelete:
+			delete(kind.circuit, id)
 			w.WriteHeader(http.StatusNoContent)
-			return true
+		default:
+			patchIsisInterface(w, path, settings, body)
 		}
-		d.patchIsisPort(w, path, settings, body)
 	default:
 		writeError(w, http.StatusMethodNotAllowed, path, "method not allowed")
 	}
-	return true
 }
 
 // isisPortJSON returns the settings as the device does, with the key masked.
-func (d *Device) isisPortJSON(port string) map[string]any {
-	result := deepCopy(d.isisPorts[port])
+func isisPortJSON(settings map[string]any) map[string]any {
+	result := deepCopy(settings)
 	key := map[string]any{"isEncrypted": false, "value": ""}
 	if result["authKeyType"] != "NONE" {
 		key = map[string]any{"isEncrypted": true, "value": "****"}
@@ -113,23 +149,26 @@ func (d *Device) isisPortJSON(port string) map[string]any {
 	return result
 }
 
-func (d *Device) createIsisPort(w http.ResponseWriter, path string, body []byte) {
+func (d *Device) createIsisInterface(w http.ResponseWriter, kind isisKind, path string, body []byte) {
 	request, err := decodeSettings(body, isisPortFields)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, path, err.Error())
 		return
 	}
-	port, _ := request["port"].(string)
-	autosense, exists := d.ports[port]
-	if !exists || request["areaType"] != "HOME" {
-		writeError(w, http.StatusNotFound, path, "Not Found")
+	id, _ := request[kind.key].(string)
+	if !d.isisInterfaceExists(kind, id) || request["areaType"] != "HOME" {
+		message := "Not Found"
+		if kind.key == "lagId" {
+			message = "LAG " + id + " does not exist"
+		}
+		writeError(w, http.StatusNotFound, path, message)
 		return
 	}
-	if autosense["enable"] == true {
+	if kind.key == "port" && d.ports[id]["enable"] == true {
 		writeError(w, http.StatusUnprocessableEntity, path, "Manual configuration not allowed on Auto-Sense port")
 		return
 	}
-	if _, exists := d.isisPorts[port]; exists {
+	if _, exists := kind.circuit[id]; exists {
 		writeError(w, http.StatusUnprocessableEntity, path, "ISIS - Circuit Already Exists")
 		return
 	}
@@ -144,16 +183,16 @@ func (d *Device) createIsisPort(w http.ResponseWriter, path string, body []byte)
 		}
 		settings["spbm"] = map[string]any{"id": int64(1), "l1Metric": int64(10), "l1MetricAuto": false}
 	}
-	delete(request, "port")
+	delete(request, kind.key)
 	if message := applyIsisPort(settings, request); message != "" { // a refused request creates nothing
 		writeError(w, http.StatusUnprocessableEntity, path, message)
 		return
 	}
-	d.isisPorts[port] = settings
+	kind.circuit[id] = settings
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (d *Device) patchIsisPort(w http.ResponseWriter, path string, settings map[string]any, body []byte) {
+func patchIsisInterface(w http.ResponseWriter, path string, settings map[string]any, body []byte) {
 	request, err := decodeSettings(body, isisPortFields)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, path, err.Error())

@@ -36,5 +36,5 @@ Read-Only:
 - `adjacencies_num` (Number) Number of neighbors.
 - `adjacencies_up_num` (Number) Number of neighbors that are up.
 - `area_type` (String) IS-IS area, `HOME` or `REMOTE`.
-- `enabled_operational` (Boolean) Whether IS-IS is running on the port.
+- `enabled_operational` (Boolean) Whether IS-IS is running on the interface.
 - `port` (String) The name of the port, for example `1:5`.
