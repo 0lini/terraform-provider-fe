@@ -2,7 +2,10 @@
 
 FEATURES:
 
+* **New Resource:** `fe_mlag_port`
 * **New Data Source:** `fe_mlag_peer_state`
+* **New Data Source:** `fe_mlag_ports`
+* **New Data Source:** `fe_mlag_ports_state`
 * **New Resource:** `fe_isis_global_settings`
 * **New Resource:** `fe_spbm_instance`
 * **New Data Source:** `fe_isis_global_settings`

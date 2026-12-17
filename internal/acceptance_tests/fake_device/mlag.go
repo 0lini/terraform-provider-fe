@@ -102,6 +102,16 @@ func (d *Device) routeMLAG(w http.ResponseWriter, method, path string, body []by
 		}})
 	case path == mlagPeersPath+"/Default" && method == http.MethodPatch:
 		d.patchMlagPeer(w, path, body)
+	case path == mlagPeersPath+"/Default/ports" && method == http.MethodGet:
+		ports := []any{}
+		for _, id := range d.smlts {
+			ports = append(ports, map[string]any{"portId": id})
+		}
+		writeJSON(w, ports)
+	case path == mlagPeersPath+"/Default/ports" && method == http.MethodPut:
+		d.putSMLTs(w, path, body)
+	case path == "/v0/state/mlag/peers/Default/ports" && method == http.MethodGet:
+		writeJSON(w, []any{}) // the vIST is down
 	case path == isisPath && method == http.MethodGet:
 		areas := []any{}
 		for _, name := range slices.Sorted(maps.Keys(d.isisAreas)) {
@@ -174,6 +184,41 @@ func (d *Device) routeMLAG(w http.ResponseWriter, method, path string, body []by
 		return false
 	}
 	return true
+}
+
+// SMLTs returns the IDs of the LAGs that are SMLTs.
+func (d *Device) SMLTs() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.smlts)
+}
+
+// SetSMLTs replaces the SMLTs without the device's checks.
+func (d *Device) SetSMLTs(ids ...string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.smlts = ids
+}
+
+// putSMLTs replaces the whole list, or nothing when a LAG does not exist.
+func (d *Device) putSMLTs(w http.ResponseWriter, path string, body []byte) {
+	var ports []struct {
+		ID string `json:"portId"`
+	}
+	if err := json.Unmarshal(body, &ports); err != nil {
+		writeError(w, http.StatusBadRequest, path, err.Error())
+		return
+	}
+	ids := []string{}
+	for _, port := range ports {
+		if d.lags[port.ID] == nil {
+			writeError(w, http.StatusNotFound, path, "LAG "+port.ID+" does not exist")
+			return
+		}
+		ids = append(ids, port.ID)
+	}
+	d.smlts = ids
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (d *Device) patchMlagPeer(w http.ResponseWriter, path string, body []byte) {

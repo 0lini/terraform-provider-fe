@@ -93,8 +93,12 @@ Validate the YAML, then rerun `tfplugin-openapi` with the modified file as its f
 - Flatten `MlagPeerState`. An `allOf` with only `MacAddressNonObject` is a string.
 - Replace `MlagPeerBasicIpAddress` and `GeneralIpAddress`, an `anyOf` of IPv4 and IPv6 addresses, with one object with the required strings `ipAddressType` (enum `IPv4`, `IPv6`) and `address`.
 - Replace the list `MlagPeerStateList` with its item: Fabric Engine has exactly one peer, `Default`.
+- Use `Default` instead of `{peer_id}` in the paths of the peer ports, without the path parameter.
+- Flatten `MlagPortConfig` and `MlagPortState`, and rename `portId` to `lagId`: it is the ID of a LAG. The handwritten code maps it back.
 
 The settings of the peer have no generated schema: `fe_isis_global_settings` declares them by hand.
+
+The schema of `fe_mlag_port` is handwritten: the API only has a list of IDs, which the generator cannot map to a resource.
 
 ## 4. Generate Framework Schemas and Models
 

@@ -98,6 +98,7 @@ type Device struct {
 	linkFlap      map[string]any
 	mlagPeer      map[string]any
 	manualSysID   bool
+	smlts         []string
 	isisAreas     map[string]string         // administrative state by area
 	isisSettings  map[string]map[string]any // the other settings by area
 	sysID         string
@@ -690,6 +691,7 @@ func (d *Device) lagByID(w http.ResponseWriter, method, id string, body []byte) 
 			writeError(w, http.StatusBadRequest, path, "disable flex-uni before deleting the LAG")
 			return
 		}
+		d.smlts = slices.DeleteFunc(d.smlts, func(smlt string) bool { return smlt == id })
 		delete(d.lags, id)
 		w.WriteHeader(http.StatusNoContent)
 	default:

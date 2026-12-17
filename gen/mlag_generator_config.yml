@@ -16,3 +16,21 @@ data_sources:
       - debug
       - debugLvl
       - peerId
+
+  mlag_ports:
+    read:
+      path: /v0/configuration/mlag/peers/Default/ports
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+
+  mlag_ports_state:
+    read:
+      path: /v0/state/mlag/peers/Default/ports
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl

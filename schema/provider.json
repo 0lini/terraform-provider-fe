@@ -1240,6 +1240,30 @@
         "computed": true
       }
     },
+    "fe_mlag_ports": {
+      "mlag_ports": {
+        "type": "nested set",
+        "computed": true
+      },
+      "mlag_ports.lag_id": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_mlag_ports_state": {
+      "mlag_ports_state": {
+        "type": "nested set",
+        "computed": true
+      },
+      "mlag_ports_state.lag_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "mlag_ports_state.mlt_smlt_state": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
     "fe_openapi_state": {
       "application_version": {
         "type": "tftypes.String",
@@ -2348,6 +2372,12 @@
       "origin": {
         "type": "tftypes.String",
         "computed": true
+      }
+    },
+    "fe_mlag_port": {
+      "lag_id": {
+        "type": "tftypes.String",
+        "required": true
       }
     },
     "fe_spbm_global_settings": {
