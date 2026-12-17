@@ -30,6 +30,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"terraform-provider-fe/internal/provider/client"
 	"terraform-provider-fe/internal/provider/configure"
+	"terraform-provider-fe/internal/provider/isis"
 	genInstanceResource "terraform-provider-fe/internal/provider/spbm/generated/resource_spbm_instance"
 )
 
@@ -67,7 +68,7 @@ func (r *spbmInstanceResource) Metadata(_ context.Context, req resource.Metadata
 func (r *spbmInstanceResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = genInstanceResource.SpbmInstanceResourceSchema(ctx)
 	delete(resp.Schema.Attributes, "spbm_id")
-	resp.Schema.MarkdownDescription = "Manages SPBM instance settings for one area. HOME creates an instance with one or two backbone VLAN (B-VLAN) IDs. These B-VLANs do not need to exist on the device when the instance is created, but must exist before IS-IS is enabled; otherwise the device reports 'SPBM Vlan must exist'. Destroy deletes the HOME instance. REMOTE configures an existing HOME instance with the same id through PATCH, and destroy only removes Terraform state because the API supports instance deletion only for HOME. Reference the HOME resource's id to establish ordering. Existing instances are adopted only when configured VLAN bindings match. Changing id or area_type requires replacement. VLAN membership and primary_vlan update in place through the VLAN-specific PUT endpoint before other settings are updated through PATCH. Successful intermediate changes are saved in state if a later operation fails. Omitted settings are preserved and origin is read-only. Declare at most one resource per instance and area. Import using `HOME/7` or `REMOTE/7`, for example `terraform import fe_spbm_instance.home HOME/7`."
+	resp.Schema.MarkdownDescription = "Manages SPBM instance settings for one area. HOME creates an instance with one or two backbone VLAN (B-VLAN) IDs. These B-VLANs do not need to exist on the device when the instance is created, but must exist before IS-IS is enabled; otherwise the device reports 'SPBM Vlan must exist'. Destroy deletes the HOME instance. REMOTE configures an existing HOME instance with the same id through PATCH, and destroy only removes Terraform state because the API supports instance deletion only for HOME. Reference the HOME resource's id to establish ordering. Existing instances are adopted only when configured VLAN bindings match. Changing id or area_type requires replacement. VLAN membership and primary_vlan update in place through the VLAN-specific PUT endpoint before other settings are updated through PATCH. Successful intermediate changes are saved in state if a later operation fails. Omitted settings are preserved and origin is read-only. Declare at most one resource per instance and area. Import using `HOME/7` or `REMOTE/7`, for example `terraform import fe_spbm_instance.home HOME/7`. A setting that the switch only accepts while IS-IS is disabled, such as node_nickname, is applied by disabling IS-IS in every area and enabling it again: the switch leaves the fabric for a moment, so do not change it on a switch that is only managed through the fabric."
 
 	resp.Schema.MarkdownDescription += " Creating, adopting, updating, or deleting an instance requires SPBM configuration mode (spbmConfigMode) to be enabled on the device; it is checked before any instance changes or removal from Terraform state."
 
@@ -215,6 +216,13 @@ func (r *spbmInstanceResource) ModifyPlan(ctx context.Context, req resource.Modi
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
 	if resp.Diagnostics.HasError() || planned.AreaType.IsNull() || planned.AreaType.IsUnknown() {
 		return
+	}
+	if !req.State.Raw.IsNull() {
+		var nickname types.String
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("node_nickname"), &nickname)...)
+		if !planned.NodeNickname.IsUnknown() && !planned.NodeNickname.Equal(nickname) {
+			resp.Diagnostics.AddAttributeWarning(path.Root("node_nickname"), isis.Warning, isis.WarningDetail)
+		}
 	}
 	if planned.AreaType.ValueString() == "REMOTE" {
 		var configured, resolved types.Object
@@ -412,7 +420,12 @@ func (r *spbmInstanceResource) Create(ctx context.Context, req resource.CreateRe
 	}
 	if len(body) != 0 || missing {
 		body["areaType"] = area
-		if err := r.client.Do(ctx, method, mutationPath, body, nil); err != nil {
+		if method == http.MethodPatch {
+			err = isis.Patch(ctx, r.client, mutationPath, body, current)
+		} else {
+			err = r.client.Do(ctx, method, mutationPath, body, nil)
+		}
+		if err != nil {
 			resp.Diagnostics.AddError("Error creating SPBM instance", err.Error())
 			return
 		}
@@ -559,7 +572,7 @@ func (r *spbmInstanceResource) Update(ctx context.Context, req resource.UpdateRe
 	}
 	if len(body) != 0 {
 		body["areaType"] = area
-		if err := r.client.Do(ctx, http.MethodPatch, requestPath+"/areas/"+area, body, nil); err != nil {
+		if err := isis.Patch(ctx, r.client, requestPath+"/areas/"+area, body, current); err != nil {
 			resp.Diagnostics.AddError("Error updating SPBM instance", err.Error())
 			return
 		}

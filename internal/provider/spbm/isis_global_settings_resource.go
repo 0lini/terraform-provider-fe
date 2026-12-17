@@ -30,6 +30,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"terraform-provider-fe/internal/provider/client"
 	"terraform-provider-fe/internal/provider/configure"
+	"terraform-provider-fe/internal/provider/isis"
 	genIsisResource "terraform-provider-fe/internal/provider/spbm/generated/resource_isis_global_settings"
 )
 
@@ -91,7 +92,7 @@ func (r *isisGlobalSettingsResource) Schema(ctx context.Context, _ resource.Sche
 			"address":         schema.StringAttribute{Required: true, MarkdownDescription: "Peer IP address matching ip_address_type. Maps to API address."},
 		},
 	}
-	resp.Schema.MarkdownDescription = "Manages ISIS global settings for one HOME or REMOTE area. Declare at most one resource per area and device. Create adopts existing area settings. Peer changes temporarily disable ISIS for the area, reset the Default peer to IPv4 0.0.0.0 and VLAN 0, apply the desired peer settings, then apply the remaining ISIS settings and restore the planned or existing admin state. Successful intermediate steps are saved in state; a later failure can leave ISIS disabled or the peer reset until the configuration is reapplied. No-op updates do not reset the peer. Omitted settings are preserved. HOME-only fields cannot be configured for REMOTE. Destroy removes Terraform state without resetting device settings. Import using the area name, for example `terraform import fe_isis_global_settings.home HOME`."
+	resp.Schema.MarkdownDescription = "Manages ISIS global settings for one HOME or REMOTE area. Declare at most one resource per area and device. Create adopts existing area settings. Peer changes temporarily disable ISIS for the area, reset the Default peer to IPv4 0.0.0.0 and VLAN 0, apply the desired peer settings, then apply the remaining ISIS settings and restore the planned or existing admin state. Successful intermediate steps are saved in state; a later failure can leave ISIS disabled or the peer reset until the configuration is reapplied. No-op updates do not reset the peer. Omitted settings are preserved. HOME-only fields cannot be configured for REMOTE. Destroy removes Terraform state without resetting device settings. Import using the area name, for example `terraform import fe_isis_global_settings.home HOME`. A setting that the switch only accepts while IS-IS is disabled, such as sys_id, is applied by disabling IS-IS in every area and enabling it again: the switch leaves the fabric for a moment, so do not change it on a switch that is only managed through the fabric. If the switch does not enable IS-IS with the new value, the previous one is restored. A switch with a configured SPBM nickname does that for a new sys_id, because it wants the nickname changed in the same step, which two resources cannot do (Fabric Engine 9.4.0.0: 'After changing ISIS system-id, SPBM nick-name must also be changed'): set sys_id before the nickname is configured."
 
 	areaType, ok := resp.Schema.Attributes["area_type"].(schema.StringAttribute)
 	if !ok {
@@ -227,6 +228,9 @@ func (r *isisGlobalSettingsResource) ModifyPlan(ctx context.Context, req resourc
 		resp.Diagnostics.Append(req.State.Get(ctx, &saved)...)
 		if resp.Diagnostics.HasError() {
 			return
+		}
+		if !planned.SysId.IsUnknown() && !planned.SysId.Equal(saved.SysId) {
+			resp.Diagnostics.AddAttributeWarning(path.Root("sys_id"), isis.Warning, isis.WarningDetail)
 		}
 		if configured.PeerSysId.IsNull() {
 			configured.PeerSysId = saved.PeerSysId
@@ -483,7 +487,7 @@ func (r *isisGlobalSettingsResource) Create(ctx context.Context, req resource.Cr
 	}
 	if len(body) != 0 {
 		body["areaType"] = area
-		if err := r.client.Do(ctx, http.MethodPatch, isisPath+"/areas/"+area, body, nil); err != nil {
+		if err := isis.Patch(ctx, r.client, isisPath+"/areas/"+area, body, current); err != nil {
 			resp.Diagnostics.AddError("Error creating ISIS settings", err.Error())
 			return
 		}
@@ -706,7 +710,7 @@ func (r *isisGlobalSettingsResource) Update(ctx context.Context, req resource.Up
 	}
 	if len(body) != 0 {
 		body["areaType"] = area
-		if err := r.client.Do(ctx, http.MethodPatch, isisPath+"/areas/"+area, body, nil); err != nil {
+		if err := isis.Patch(ctx, r.client, isisPath+"/areas/"+area, body, current); err != nil {
 			resp.Diagnostics.AddError("Error updating ISIS settings", err.Error())
 			return
 		}

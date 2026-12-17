@@ -185,6 +185,12 @@ func TestAccSpbmIsisAreas(t *testing.T) {
 			switch request.URL.Path {
 			case root + "/areas/" + area:
 				current = settings[area]
+				// Fabric Engine 9.4.0.0 (sysid_probe.py in the lab tests).
+				if id, found := body["sysId"]; found && id != current["sysId"] && (settings["HOME"]["sysAdminState"] == "ON" || settings["REMOTE"]["sysAdminState"] == "ON") {
+					writer.WriteHeader(http.StatusUnprocessableEntity)
+					fmt.Fprint(writer, `{"errorCode":422,"errorMessage":"ISIS - IS-IS is enabled, runtime change not allowed."}`)
+					return
+				}
 				if body["sysAdminState"] == "OFF" {
 					disabledArea = area
 				}
@@ -301,6 +307,21 @@ data "fe_isis_global_settings" "this" {
 				resource.TestCheckResourceAttr("data.fe_isis_global_settings.this", "vist_vlan_id", "4000"),
 			)},
 			{Config: initial, PlanOnly: true},
+			// The switch only accepts a system ID while IS-IS is disabled.
+			{Config: strings.Replace(initial, "area_type = \"HOME\"\n  sys_admin_state", "area_type = \"HOME\"\n  sys_id = \"0200.0011.0000\"\n  sys_admin_state", 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("fe_isis_global_settings.home", plancheck.ResourceActionUpdate)}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("fe_isis_global_settings.home", "sys_id", "0200.0011.0000"),
+					resource.TestCheckResourceAttr("fe_isis_global_settings.home", "sys_admin_state", "ON"),
+					func(*terraform.State) error {
+						mutex.Lock()
+						defer mutex.Unlock()
+						if settings["HOME"]["sysId"] != "0200.0011.0000" || settings["HOME"]["sysAdminState"] != "ON" || settings["REMOTE"]["sysAdminState"] != "ON" {
+							return fmt.Errorf("the device has %v and %v", settings["HOME"], settings["REMOTE"])
+						}
+						return nil
+					},
+				)},
 			{Config: strings.Replace(initial, "vlans = [100, 200]", "vlans = [200, 100]", 1),
 				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectResourceAction("fe_spbm_instance.home", plancheck.ResourceActionNoop),

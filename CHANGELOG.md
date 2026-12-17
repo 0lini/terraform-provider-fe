@@ -39,6 +39,10 @@ FEATURES:
 * **New Data Source:** `fe_vlan_state`
 * **New Data Source:** `fe_vlans_state`
 
+BUG FIXES:
+
+* `fe_isis_global_settings` and `fe_spbm_instance`: settings that the switch only accepts while IS-IS is disabled, such as `sys_id` and `node_nickname`, no longer fail while IS-IS is enabled. IS-IS is disabled for the change and enabled again.
+
 NOTES:
 
 Provider
