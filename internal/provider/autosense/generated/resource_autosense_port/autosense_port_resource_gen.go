@@ -55,7 +55,7 @@ func AutosensePortResourceSchema(ctx context.Context) schema.Schema {
 
 type AutosensePortModel struct {
 	Enable       types.Bool   `tfsdk:"enable"`
-	Port           types.String `tfsdk:"port"`
+	Port         types.String `tfsdk:"port"`
 	Nsi          types.Int64  `tfsdk:"nsi"`
 	WaitInterval types.Int64  `tfsdk:"wait_interval"`
 }

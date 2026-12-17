@@ -22,6 +22,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"terraform-provider-fe/internal/provider/client"
 	gen_vlan "terraform-provider-fe/internal/provider/vlan/generated/resource_vlan"
@@ -2826,5 +2827,62 @@ func TestVlanISIDReadExternalBinding(t *testing.T) {
 				t.Fatalf("unexpected binding: %s %s", actual.Isid, actual.IsidName)
 			}
 		})
+	}
+}
+
+// TestBeforeISID checks which interfaces wait for a new I-SID binding.
+func TestBeforeISID(t *testing.T) {
+	ctx := context.Background()
+	var response resource.SchemaResponse
+	NewVlanResource().Schema(ctx, resource.SchemaRequest{}, &response)
+	listType, isList := response.Schema.Attributes["tagged_interfaces"].GetType().(types.ListType)
+	if !isList {
+		t.Fatal("tagged_interfaces is not a list")
+	}
+	elementType := listType.ElemType
+	objectType, ok := elementType.(basetypes.ObjectTypable)
+	if !ok {
+		t.Fatalf("unexpected interface type %T", elementType)
+	}
+	list := func(entries ...string) types.List {
+		values := []attr.Value{}
+		for _, entry := range entries {
+			kind, name, _ := strings.Cut(entry, " ")
+			object := types.ObjectValueMust(map[string]attr.Type{"interface_type": types.StringType, "interface_name": types.StringType},
+				map[string]attr.Value{"interface_type": types.StringValue(kind), "interface_name": types.StringValue(name)})
+			value, diagnostics := objectType.ValueFromObject(ctx, object)
+			if diagnostics.HasError() {
+				t.Fatal(diagnostics)
+			}
+			values = append(values, value)
+		}
+		return types.ListValueMust(elementType, values)
+	}
+	model := func(isid int64, tagged types.List) *vlanResourceModel {
+		return &vlanResourceModel{Isid: types.Int64Value(isid), TaggedInterfaces: tagged, UntaggedInterfaces: types.ListUnknown(elementType)}
+	}
+	for name, tc := range map[string]struct {
+		model, state *vlanResourceModel
+		early        types.List
+		follow, lags bool
+	}{
+		"create with I-SID":     {model(100, list("PORT 1:1", "LAG 17")), nil, list("PORT 1:1"), true, true},
+		"create without I-SID":  {model(-1, list("PORT 1:1", "LAG 17")), nil, list("PORT 1:1", "LAG 17"), false, false},
+		"create without LAG":    {model(100, list("PORT 1:1")), nil, list("PORT 1:1"), false, false},
+		"same I-SID":            {model(100, list("LAG 17", "LAG 18")), model(100, list("LAG 17")), list("LAG 17", "LAG 18"), false, false},
+		"first I-SID, new LAG":  {model(100, list("LAG 17", "LAG 18")), model(-1, list("LAG 17")), list("LAG 17"), true, true},
+		"first I-SID, same LAG": {model(100, list("LAG 17")), model(-1, list("LAG 17")), list("LAG 17"), false, true},
+		"other I-SID":           {model(101, list("PORT 1:1", "LAG 17")), model(100, list("PORT 1:1", "LAG 17")), list("PORT 1:1"), true, true},
+	} {
+		early, follow, lags, err := beforeISID(ctx, tc.model, tc.state)
+		if err != nil || follow != tc.follow || lags != tc.lags || !early.TaggedInterfaces.Equal(tc.early) {
+			t.Errorf("%s: got %v, follow %t, LAGs %t, %v", name, early.TaggedInterfaces, follow, lags, err)
+		}
+		if follow == (early == tc.model) {
+			t.Errorf("%s: the model must be copied exactly when LAGs follow", name)
+		}
+	}
+	if got := knownInterfaces(model(100, list())); !got.UntaggedInterfaces.IsNull() || got.TaggedInterfaces.IsNull() {
+		t.Errorf("knownInterfaces: got %v and %v", got.TaggedInterfaces, got.UntaggedInterfaces)
 	}
 }

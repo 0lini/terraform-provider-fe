@@ -49,6 +49,7 @@ ENHANCEMENTS:
 
 BUG FIXES:
 
+* `fe_vlan`: a LAG that is an SMLT can be added to a new VLAN or together with a new I-SID. LAGs are now added after the I-SID binding, and LAGs leave the VLAN before its I-SID changes or the VLAN is deleted, which the switch refuses for an SMLT otherwise.
 * `fe_isis_global_settings`: a change of the vIST that the switch refuses no longer leaves the vIST removed or IS-IS disabled. The previous vIST is restored and IS-IS is enabled again, also when the switch does not enable IS-IS with the new vIST. A vIST and settings such as `sys_id` that change in one apply disable IS-IS once.
 * `fe_isis_global_settings`: `sys_admin_state = "ON"` no longer requires `peer_sys_id` and `peer_ip_address`. A switch without vIST runs IS-IS.
 * `fe_isis_global_settings`: the vIST VLAN is no longer checked at plan time, so the VLAN and the vIST can be created in one apply. It is checked during the apply, before IS-IS is disabled: a VLAN that does not exist, has no IP address, no I-SID or member ports, or a peer address outside its subnets, stops the apply without changing anything.

@@ -90,6 +90,58 @@ resource "fe_mlag_port" "all" {
 	)
 }
 
+// TestAccMlagPortVlans covers the VLANs of an SMLT, which need their I-SID
+// before the SMLT can be a member.
+func TestAccMlagPortVlans(t *testing.T) {
+	device := fakedevice.New(t)
+	base := acctest.ProviderConfig(device) + acctest.Example(t, "resources/fe_mlag_port/resource.tf")
+	vlan := func(id int, isid string) string {
+		return fmt.Sprintf(`
+resource "fe_vlan" "v%[1]d" {
+  id        = %[1]d
+  name      = "v%[1]d"
+  vlan_type = "PORT_MSTP_RSTP"
+  stp_name  = "0"
+  %[2]s
+  tagged_interfaces = [{ interface_type = "LAG", interface_name = fe_lag.server.id }]
+}
+`, id, isid)
+	}
+	isid := func(value int) string { return fmt.Sprintf("isid = %d\n  isid_name = \"v\"", value) }
+	members := func(ids ...string) resource.TestCheckFunc {
+		return acctest.CheckDevice(func() error {
+			for _, id := range ids {
+				settings, _ := device.VLAN(id)
+				if tagged, _ := settings["taggedInterfaces"].([]any); len(tagged) != 1 {
+					return fmt.Errorf("VLAN %s has the members %v, want LAG 17", id, tagged)
+				}
+			}
+			return smlts(device, "17")()
+		})
+	}
+	portTest(t, device, nil,
+		// In one apply, in any order.
+		resource.TestStep{Config: base + vlan(510, isid(10510)), Check: members("510")},
+		// A new VLAN on the existing SMLT.
+		resource.TestStep{Config: base + vlan(510, isid(10510)) + vlan(520, isid(10520)), Check: members("510", "520")},
+		// Without a virtual IST the switch removes the SMLT from the VLAN with the old I-SID.
+		resource.TestStep{Config: base + vlan(510, isid(10511)) + vlan(520, isid(10520)), Check: members("510", "520")},
+		// With one it refuses to remove the I-SID while the SMLT is a member.
+		resource.TestStep{
+			PreConfig: func() { device.PatchMlagPeer(map[string]any{"vistVlanId": int64(4000)}) },
+			Config:    base + vlan(510, isid(10512)) + vlan(520, isid(10520)), Check: members("510", "520"),
+		},
+		// The same when a VLAN is deleted while the SMLT stays.
+		resource.TestStep{Config: base + vlan(510, isid(10512)), Check: resource.ComposeAggregateTestCheckFunc(members("510"), acctest.CheckDevice(func() error {
+			if _, exists := device.VLAN("520"); exists {
+				return fmt.Errorf("VLAN 520 still exists")
+			}
+			return nil
+		}))},
+		resource.TestStep{Config: base + vlan(510, isid(10511)) + vlan(520, isid(10520)) + vlan(530, ""), ExpectError: regexp.MustCompile(`SMLT VLAN\s+must have i-sid`)},
+	)
+}
+
 func TestAccMlagPortsDataSources(t *testing.T) {
 	device := fakedevice.New(t)
 	config := acctest.ProviderConfig(device) + acctest.Example(t, "resources/fe_mlag_port/resource.tf")

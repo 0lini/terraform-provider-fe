@@ -4,7 +4,7 @@ page_title: "fe_mlag_port Resource - fe"
 subcategory: ""
 description: |-
   Makes one LAG (MLT) an SMLT: together with the LAG of the same ID on the other switch of the cluster, it is one link for the connected device. Configure it on both switches. The cluster needs a virtual IST (the vIST settings of fe_isis_global_settings).
-  Every VLAN of an SMLT needs an I-SID.
+  Every VLAN of the LAG needs an I-SID: the switch refuses the SMLT otherwise, and removes an SMLT from a VLAN whose I-SID is removed.
   Changing mode or member_ports of fe_lag replaces the LAG, which ends the SMLT. Add replace_triggered_by as in the example, so that it is configured again in the same apply.
   Destroy makes the LAG a normal one again.
 ---
@@ -13,7 +13,7 @@ description: |-
 
 Makes one LAG (MLT) an SMLT: together with the LAG of the same ID on the other switch of the cluster, it is one link for the connected device. Configure it on both switches. The cluster needs a virtual IST (the vIST settings of `fe_isis_global_settings`).
 
-Every VLAN of an SMLT needs an I-SID.
+Every VLAN of the LAG needs an I-SID: the switch refuses the SMLT otherwise, and removes an SMLT from a VLAN whose I-SID is removed.
 
 Changing `mode` or `member_ports` of `fe_lag` replaces the LAG, which ends the SMLT. Add `replace_triggered_by` as in the example, so that it is configured again in the same apply.
 

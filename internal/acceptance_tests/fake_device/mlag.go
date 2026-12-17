@@ -178,6 +178,19 @@ func (d *Device) routeMLAG(w http.ResponseWriter, method, path string, body []by
 			writeError(w, http.StatusUnprocessableEntity, path, "Cannot change i-sid on virtual IST VLAN when virtual IST exists.")
 			return true
 		}
+		// With a virtual IST the device refuses (smlt_e2e.py); without one
+		// the SMLTs are no longer members of the VLAN, without a message
+		// (smlt_probe.py).
+		if settings := d.vlans[strconv.FormatInt(vlan, 10)]; settings != nil {
+			if d.mlagPeer["vistVlanId"] != int64(0) && len(d.smltMembers(settings["taggedInterfaces"]))+len(d.smltMembers(settings["untaggedInterfaces"])) != 0 {
+				writeError(w, http.StatusUnprocessableEntity, path, smltNeedsISID)
+				return true
+			}
+			for _, field := range []string{"taggedInterfaces", "untaggedInterfaces"} {
+				entries, _ := settings[field].([]any)
+				settings[field] = slices.DeleteFunc(entries, func(entry any) bool { return len(d.smltMembers([]any{entry})) != 0 })
+			}
+		}
 		delete(d.cvlans, vlan)
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -215,10 +228,49 @@ func (d *Device) putSMLTs(w http.ResponseWriter, path string, body []byte) {
 			writeError(w, http.StatusNotFound, path, "LAG "+port.ID+" does not exist")
 			return
 		}
+		if !slices.Contains(d.smlts, port.ID) && d.vlansWithoutISID(port.ID) {
+			writeError(w, http.StatusUnprocessableEntity, path, smltNeedsISID)
+			return
+		}
 		ids = append(ids, port.ID)
 	}
 	d.smlts = ids
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// smltMembers returns the SMLTs among the interfaces of a VLAN.
+func (d *Device) smltMembers(interfaces any) []string {
+	var members []string
+	entries, _ := interfaces.([]any)
+	for _, entry := range entries {
+		member, _ := entry.(map[string]any)
+		name, _ := member["interfaceName"].(string)
+		if member["interfaceType"] == "LAG" && slices.Contains(d.smlts, name) {
+			members = append(members, name)
+		}
+	}
+	return members
+}
+
+const smltNeedsISID = "SMLT VLAN must have i-sid association."
+
+// vlansWithoutISID reports whether a LAG is member of a VLAN without I-SID.
+func (d *Device) vlansWithoutISID(lag string) bool {
+	for id, vlan := range d.vlans {
+		number, _ := strconv.ParseInt(id, 10, 64)
+		if d.cvlans[number] != nil {
+			continue
+		}
+		for _, field := range []string{"taggedInterfaces", "untaggedInterfaces"} {
+			entries, _ := vlan[field].([]any)
+			for _, entry := range entries {
+				if member, _ := entry.(map[string]any); member["interfaceType"] == "LAG" && member["interfaceName"] == lag {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (d *Device) patchMlagPeer(w http.ResponseWriter, path string, body []byte) {

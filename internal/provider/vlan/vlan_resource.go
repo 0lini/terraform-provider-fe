@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -90,7 +91,7 @@ func (r *vlanResource) Metadata(_ context.Context, req resource.MetadataRequest,
 
 func (r *vlanResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = gen_vlan.VlanResourceSchema(ctx)
-	resp.Schema.MarkdownDescription = "Manages a VLAN and its optional CVLAN I-SID binding. IP addresses are applied during creation; changing them requires replacement. PORT and LAG interface membership is updated in place using VLAN membership add/remove operations. Create reads the device first and adopts an existing VLAN without modifying it; explicitly configured values must match the device configuration, otherwise import the VLAN before changing its settings. I-SID bindings are discovered on every read, including bindings created outside Terraform. The VLAN is created before its I-SID binding; destroy removes the binding before deleting the VLAN, including adopted VLANs and bindings, when SPBM configuration mode is enabled. When spbmConfigMode is false, I-SIDs are managed automatically: explicit binding deletion is skipped and destroy proceeds directly to VLAN deletion. The mode is read before explicit binding deletion; an unreadable or missing mode stops the operation. Changing isid recreates only the binding; changing isid_name renames the I-SID in place. Omitting both I-SID attributes preserves discovered values rather than removing the binding. Import using the numeric VLAN ID. Changes to id, vr_name, vlan_type, stp_name, secondary_id_list, or address_list require replacement."
+	resp.Schema.MarkdownDescription = "Manages a VLAN and its optional CVLAN I-SID binding. IP addresses are applied during creation; changing them requires replacement. PORT and LAG interface membership is updated in place using VLAN membership add/remove operations. Create reads the device first and adopts an existing VLAN without modifying it; explicitly configured values must match the device configuration, otherwise import the VLAN before changing its settings. I-SID bindings are discovered on every read, including bindings created outside Terraform. The VLAN is created before its I-SID binding; LAG members follow after the binding, because the switch only accepts an SMLT in a VLAN with an I-SID; destroy removes the binding before deleting the VLAN, including adopted VLANs and bindings, when SPBM configuration mode is enabled. When spbmConfigMode is false, I-SIDs are managed automatically: explicit binding deletion is skipped and destroy proceeds directly to VLAN deletion. The mode is read before explicit binding deletion; an unreadable or missing mode stops the operation. Changing isid recreates only the binding; changing isid_name renames the I-SID in place. Omitting both I-SID attributes preserves discovered values rather than removing the binding. Import using the numeric VLAN ID. Changes to id, vr_name, vlan_type, stp_name, secondary_id_list, or address_list require replacement."
 	resp.Schema.Attributes["isid"] = schema.Int64Attribute{
 		Optional: true, Computed: true,
 		MarkdownDescription: "CVLAN I-SID identifier. Set to -1 to delete the binding without deleting the VLAN. Readback reports -1 when no binding exists. Binding values are 1-15999999; 0 is invalid and 16000000-16777215 are reserved. Positive values require isid_name in configuration or prior state. Discovered even when omitted. Changing a positive value recreates the binding without replacing the VLAN.",
@@ -781,6 +782,86 @@ func vlanAPIValue(ctx context.Context, value attr.Value) (any, error) {
 	}
 }
 
+// vlanLAGs splits the interfaces into those that can be configured before the
+// I-SID binding exists, and the LAGs that are not in keep. The switch only
+// accepts an SMLT as member of a VLAN that has its I-SID (Fabric Engine
+// 9.4.0.0: "SMLT VLAN must have i-sid association."). hasLAGs reports whether
+// any interface is a LAG.
+func vlanLAGs(ctx context.Context, interfaces, keep types.List) (early types.List, deferred, hasLAGs bool, err error) {
+	if interfaces.IsNull() || interfaces.IsUnknown() {
+		return interfaces, false, false, nil
+	}
+	result := []attr.Value{}
+	for _, entry := range interfaces.Elements() {
+		object, ok := entry.(basetypes.ObjectValuable)
+		if !ok {
+			return interfaces, false, false, fmt.Errorf("expected a VLAN interface object")
+		}
+		converted, diagnostics := object.ToObjectValue(ctx)
+		if diagnostics.HasError() {
+			return interfaces, false, false, fmt.Errorf("convert VLAN interface: %v", diagnostics)
+		}
+		kind, _ := converted.Attributes()["interface_type"].(types.String)
+		if kind.ValueString() != "LAG" {
+			result = append(result, entry)
+			continue
+		}
+		hasLAGs = true
+		if slices.ContainsFunc(keep.Elements(), entry.Equal) {
+			result = append(result, entry)
+		} else {
+			deferred = true
+		}
+	}
+	early, diagnostics := types.ListValue(interfaces.ElementType(ctx), result)
+	if diagnostics.HasError() {
+		return interfaces, false, false, fmt.Errorf("filter VLAN interfaces: %v", diagnostics)
+	}
+	return early, deferred, hasLAGs, nil
+}
+
+// beforeISID returns model with only the interfaces that can be members while
+// the I-SID binding is created or replaced, and whether LAGs follow after it.
+// Without a new binding or LAGs it returns model: nothing changes for such VLANs.
+func beforeISID(ctx context.Context, model, state *vlanResourceModel) (early *vlanResourceModel, lagsFollow, hasLAGs bool, err error) {
+	if model.Isid.IsNull() || model.Isid.IsUnknown() || model.Isid.ValueInt64() < 1 || (state != nil && model.Isid.Equal(state.Isid)) {
+		return model, false, false, nil
+	}
+	copied, keepTagged, keepUntagged := *model, types.ListNull(types.StringType), types.ListNull(types.StringType)
+	// LAGs of a VLAN without binding are no SMLTs and can stay. An existing
+	// binding is replaced, which the switch refuses while SMLTs are members
+	// (Fabric Engine 9.4.0.0 with a virtual IST: "SMLT VLAN must have i-sid
+	// association."; without one it removes them silently): all LAGs leave the
+	// VLAN first.
+	if state != nil && (state.Isid.IsNull() || state.Isid.ValueInt64() < 1) {
+		keepTagged, keepUntagged = state.TaggedInterfaces, state.UntaggedInterfaces
+	}
+	var deferredTagged, deferredUntagged, taggedLAGs, untaggedLAGs bool
+	if copied.TaggedInterfaces, deferredTagged, taggedLAGs, err = vlanLAGs(ctx, model.TaggedInterfaces, keepTagged); err != nil {
+		return nil, false, false, err
+	}
+	if copied.UntaggedInterfaces, deferredUntagged, untaggedLAGs, err = vlanLAGs(ctx, model.UntaggedInterfaces, keepUntagged); err != nil {
+		return nil, false, false, err
+	}
+	if !deferredTagged && !deferredUntagged {
+		return model, false, taggedLAGs || untaggedLAGs, nil
+	}
+	return &copied, true, true, nil
+}
+
+// knownInterfaces returns model with unconfigured interface lists as null,
+// which updateVlanInterfaces skips.
+func knownInterfaces(model *vlanResourceModel) *vlanResourceModel {
+	copied := *model
+	if copied.TaggedInterfaces.IsUnknown() {
+		copied.TaggedInterfaces = types.ListNull(copied.TaggedInterfaces.ElementType(context.Background()))
+	}
+	if copied.UntaggedInterfaces.IsUnknown() {
+		copied.UntaggedInterfaces = types.ListNull(copied.UntaggedInterfaces.ElementType(context.Background()))
+	}
+	return &copied
+}
+
 func vlanRequest(ctx context.Context, model *vlanResourceModel, create bool) (map[string]any, error) {
 	fields := map[string]attr.Value{
 		"name": model.Name, "vlanType": model.VlanType, "protocol": model.Protocol, "isMgmtInterface": model.IsMgmtInterface,
@@ -1040,7 +1121,12 @@ func (r *vlanResource) Create(ctx context.Context, req resource.CreateRequest, r
 		resp.Diagnostics.AddError("Error building VLAN create path", err.Error())
 		return
 	}
-	body, err := vlanRequest(ctx, &model, true)
+	early, lagsFollow, _, err := beforeISID(ctx, &model, nil)
+	if err != nil {
+		resp.Diagnostics.AddError("Error building VLAN create request", err.Error())
+		return
+	}
+	body, err := vlanRequest(ctx, early, true)
 	if err != nil {
 		resp.Diagnostics.AddError("Error building VLAN create request", err.Error())
 		return
@@ -1104,6 +1190,16 @@ func (r *vlanResource) Create(ctx context.Context, req resource.CreateRequest, r
 	if !model.Isid.IsNull() && !model.Isid.IsUnknown() {
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("isid"), model.Isid)...)
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("isid_name"), model.IsidName)...)
+	}
+	if lagsFollow {
+		if err := r.updateVlanInterfaces(ctx, knownInterfaces(early), knownInterfaces(&model)); err != nil {
+			recovery := model
+			if refreshErr := r.read(ctx, &recovery); refreshErr == nil {
+				resp.Diagnostics.Append(resp.State.Set(ctx, &recovery)...)
+			}
+			resp.Diagnostics.AddError("Error adding LAGs to the VLAN", "The VLAN and its I-SID binding were created; its identity was saved for recovery. "+err.Error())
+			return
+		}
 	}
 	if err := r.read(ctx, &model); err != nil {
 		resp.Diagnostics.AddError("Error reading created VLAN", "The VLAN was created; its identity was saved for recovery. "+err.Error())
@@ -1179,6 +1275,22 @@ func (r *vlanResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 		resp.Diagnostics.AddError("Cannot delete management VLAN", "Fabric Engine management VLANs (isMgmtInterface = true) must not be deleted.")
 		return
 	}
+	// The switch does not remove the binding while SMLTs are members.
+	if !model.Isid.IsNull() && model.Isid.ValueInt64() > 0 {
+		withoutLAGs := model
+		var tagged, untagged bool
+		var err error
+		if withoutLAGs.TaggedInterfaces, _, tagged, err = vlanLAGs(ctx, model.TaggedInterfaces, types.ListNull(types.StringType)); err == nil {
+			withoutLAGs.UntaggedInterfaces, _, untagged, err = vlanLAGs(ctx, model.UntaggedInterfaces, types.ListNull(types.StringType))
+		}
+		if err == nil && (tagged || untagged) {
+			err = r.updateVlanInterfaces(ctx, &model, &withoutLAGs)
+		}
+		if err != nil {
+			resp.Diagnostics.AddError("Error removing LAGs from the VLAN", "The VLAN was not deleted. "+err.Error())
+			return
+		}
+	}
 	if err := r.deleteVlanISID(ctx, &model); err != nil {
 		resp.Diagnostics.AddError("Error deleting CVLAN I-SID binding", "The VLAN was not deleted. "+err.Error())
 		return
@@ -1230,7 +1342,11 @@ func (r *vlanResource) update(ctx context.Context, state, plan, config *vlanReso
 	flags := vlanFlagRequest(config)
 	delete(body, "ipInterfaceEnabled")
 	delete(body, "spbMcastEnabled")
-	if err := r.updateVlanInterfaces(ctx, state, plan); err != nil {
+	early, lagsFollow, hasLAGs, err := beforeISID(ctx, plan, state)
+	if err != nil {
+		return err
+	}
+	if err := r.updateVlanInterfaces(ctx, state, early); err != nil {
 		return err
 	}
 	if len(body) != 0 {
@@ -1247,7 +1363,16 @@ func (r *vlanResource) update(ctx context.Context, state, plan, config *vlanReso
 			return err
 		}
 	}
-	return r.updateVlanISID(ctx, state, plan)
+	if err := r.updateVlanISID(ctx, state, plan); err != nil || (!lagsFollow && !hasLAGs) {
+		return err
+	}
+	// Removing an old binding silently removes SMLTs from the VLAN (Fabric
+	// Engine 9.4.0.0), so the members are compared with the switch again.
+	actual := *plan
+	if err := r.read(ctx, &actual); err != nil {
+		return fmt.Errorf("read VLAN members after the I-SID change: %w", err)
+	}
+	return r.updateVlanInterfaces(ctx, &actual, plan)
 }
 
 func (r *vlanResource) updateVlanInterfaces(ctx context.Context, state, plan *vlanResourceModel) error {

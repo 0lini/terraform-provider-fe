@@ -78,6 +78,10 @@ func (d *Device) routeVLAN(w http.ResponseWriter, request *http.Request, endpoin
 			}
 			members, _ := settings[field].([]any)
 			member := map[string]any{"interfaceType": entry["interfaceType"], "interfaceName": entry["interfaceName"]}
+			if vlan, _ := strconv.ParseInt(parts[0], 10, 64); parts[2] == ":add" && d.cvlans[vlan] == nil && len(d.smltMembers([]any{member})) != 0 {
+				results = append(results, map[string]any{"statusCode": http.StatusUnprocessableEntity, "errorMessage": smltNeedsISID})
+				continue
+			}
 			updated := []any{}
 			found := false
 			for _, existing := range members {
@@ -115,6 +119,8 @@ func (d *Device) routeVLAN(w http.ResponseWriter, request *http.Request, endpoin
 			key := strconv.FormatInt(int64(id), 10)
 			if id < 1 || id > 4094 || settings["vlanType"] == nil {
 				writeError(w, http.StatusUnprocessableEntity, endpoint, "id and vlanType are required")
+			} else if len(d.smltMembers(settings["taggedInterfaces"]))+len(d.smltMembers(settings["untaggedInterfaces"])) != 0 {
+				writeError(w, http.StatusUnprocessableEntity, endpoint, smltNeedsISID) // a new VLAN has no I-SID
 			} else if _, exists := d.vlans[key]; exists {
 				writeError(w, http.StatusConflict, endpoint, "VLAN already exists")
 			} else {
