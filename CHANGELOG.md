@@ -2,6 +2,11 @@
 
 FEATURES:
 
+* **New Resource:** `fe_snmp_settings`
+* **New Resource:** `fe_snmp_group`
+* **New Resource:** `fe_snmp_v1v2`
+* **New Resource:** `fe_snmp_v3`
+* **New Data Source:** `fe_snmp`
 * **New Resource:** `fe_isis_global_settings`
 * **New Resource:** `fe_spbm_instance`
 * **New Data Source:** `fe_isis_global_settings`

@@ -1036,6 +1036,152 @@
         "computed": true
       }
     },
+    "fe_snmp": {
+      "communities": {
+        "type": "nested list",
+        "computed": true
+      },
+      "communities.group_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "communities.index": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "communities.security_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "communities.vr_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "contact": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "engine_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "groups": {
+        "type": "nested list",
+        "computed": true
+      },
+      "groups.model": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "groups.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "groups.notify_view": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "groups.read_view": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "groups.security_level": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "groups.security_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "groups.vr_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "groups.write_view": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "location": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "trap_receivers": {
+        "type": "nested list",
+        "computed": true
+      },
+      "trap_receivers.inform": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "trap_receivers.ip_address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "trap_receivers.port": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "trap_receivers.security_level": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "trap_receivers.security_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "trap_receivers.version": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "users": {
+        "type": "nested list",
+        "computed": true
+      },
+      "users.authentication_method": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "users.encryption_method": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "users.group_name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "users.type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "users.username": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "v1v2_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "v3_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "views": {
+        "type": "nested list",
+        "computed": true
+      },
+      "views.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "views.oids": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      }
+    },
     "fe_spbm_global_settings": {
       "enabled": {
         "type": "tftypes.Bool",
@@ -2124,6 +2270,159 @@
       "origin": {
         "type": "tftypes.String",
         "computed": true
+      }
+    },
+    "fe_snmp_group": {
+      "name": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "notify_view": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "read_view": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "security_level": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "vr_name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "write_view": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_snmp_settings": {
+      "contact": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "engine_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "location": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_snmp_v1v2": {
+      "communities": {
+        "type": "nested map",
+        "required": true
+      },
+      "communities.community": {
+        "type": "tftypes.String",
+        "required": true,
+        "sensitive": true
+      },
+      "communities.group_name": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "communities.security_name": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "communities.vr_name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "required": true
+      },
+      "trap_receivers": {
+        "type": "nested map",
+        "required": true
+      },
+      "trap_receivers.inform": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "trap_receivers.security_name": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "trap_receivers.version": {
+        "type": "tftypes.String",
+        "required": true
+      }
+    },
+    "fe_snmp_v3": {
+      "enabled": {
+        "type": "tftypes.Bool",
+        "required": true
+      },
+      "trap_receivers": {
+        "type": "nested map",
+        "required": true
+      },
+      "trap_receivers.inform": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "trap_receivers.security_level": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "trap_receivers.username": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "users": {
+        "type": "nested map",
+        "required": true
+      },
+      "users.authentication": {
+        "type": "nested single",
+        "optional": true
+      },
+      "users.authentication.method": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "users.authentication.password": {
+        "type": "tftypes.String",
+        "required": true,
+        "sensitive": true
+      },
+      "users.encryption": {
+        "type": "nested single",
+        "optional": true
+      },
+      "users.encryption.method": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "users.encryption.password": {
+        "type": "tftypes.String",
+        "required": true,
+        "sensitive": true
+      },
+      "users.group_name": {
+        "type": "tftypes.String",
+        "required": true
       }
     },
     "fe_spbm_global_settings": {

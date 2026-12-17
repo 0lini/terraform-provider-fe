@@ -40,7 +40,8 @@ func TestProviderRegistration(t *testing.T) {
 		resourceNames = append(resourceNames, response.TypeName)
 	}
 	for _, name := range []string{"fe_autosense", "fe_autosense_port", "fe_lag", "fe_ethernet_interface",
-		"fe_ethernet_port_global", "fe_ethernet_link_flap_detection", "fe_vlan"} {
+		"fe_ethernet_port_global", "fe_ethernet_link_flap_detection", "fe_vlan",
+		"fe_snmp_settings", "fe_snmp_group", "fe_snmp_v1v2", "fe_snmp_v3"} {
 		if !slices.Contains(resourceNames, name) {
 			t.Errorf("%s is not registered: %v", name, resourceNames)
 		}
@@ -67,6 +68,7 @@ func TestProviderRegistration(t *testing.T) {
 		"fe_vlans_state",
 		"fe_vlan",
 		"fe_vlans",
+		"fe_snmp",
 	}
 	var dataSourceNames []string
 	for _, factory := range provider.DataSources(ctx) {

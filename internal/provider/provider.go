@@ -29,6 +29,7 @@ import (
 	"terraform-provider-fe/internal/provider/ethernet"
 	"terraform-provider-fe/internal/provider/lag"
 	"terraform-provider-fe/internal/provider/misc"
+	"terraform-provider-fe/internal/provider/snmp"
 	"terraform-provider-fe/internal/provider/spbm"
 	"terraform-provider-fe/internal/provider/vlan"
 )
@@ -311,6 +312,10 @@ func (p *fabricEngineProvider) Resources(_ context.Context) []func() resource.Re
 		ethernet.NewEthernetInterfaceResource,
 		ethernet.NewEthernetPortGlobalResource,
 		ethernet.NewEthernetLinkFlapDetectionResource,
+		snmp.NewSnmpSettingsResource,
+		snmp.NewSnmpGroupResource,
+		snmp.NewSnmpV1V2Resource,
+		snmp.NewSnmpV3Resource,
 	}
 }
 
@@ -340,6 +345,7 @@ func (p *fabricEngineProvider) DataSources(_ context.Context) []func() datasourc
 		ethernet.NewEthernetLinkFlapDetectionStateDataSource,
 		ethernet.NewEthernetEeeStatesDataSource,
 		misc.NewOpenapiStateDataSource,
+		snmp.NewSnmpDataSource,
 	}
 }
 
