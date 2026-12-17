@@ -35,9 +35,8 @@ type snmpV1V2Resource struct{ client *client.Client }
 func NewSnmpV1V2Resource() resource.Resource { return &snmpV1V2Resource{} }
 
 type snmpV1V2Model struct {
-	Enabled       types.Bool `tfsdk:"enabled"`
-	Communities   types.Map  `tfsdk:"communities"`
-	TrapReceivers types.Map  `tfsdk:"trap_receivers"`
+	Communities   types.Map `tfsdk:"communities"`
+	TrapReceivers types.Map `tfsdk:"trap_receivers"`
 }
 
 type communityModel struct {
@@ -81,9 +80,10 @@ func (r *snmpV1V2Resource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			"`fe_snmp_v3` where possible.\n\n" + replacesAll +
 			"A switch with factory settings has the communities `public` (read) and `private` (write). This resource removes them, also " +
 			"with `communities = {}`.\n\n" +
-			"**Destroy disables SNMPv1/v2c and removes all communities and trap receivers.** The communities are stored in the Terraform state.",
+			"The switch has one setting that enables SNMP for all versions: set it with `enabled` of `fe_snmp_settings`. This resource " +
+			"does not change it.\n\n" +
+			"**Destroy removes all communities and trap receivers.** It does not disable SNMP. The communities are stored in the Terraform state.",
 		Attributes: map[string]schema.Attribute{
-			"enabled": schema.BoolAttribute{Required: true, MarkdownDescription: "Whether SNMPv1 and SNMPv2c are enabled."},
 			"communities": schema.MapNestedAttribute{
 				Required: true,
 				MarkdownDescription: "All communities, keyed by their index on the switch (1 to 26 characters). Use `{}` for none. The switch adds " +
@@ -203,7 +203,6 @@ func (r *snmpV1V2Resource) read(ctx context.Context, diagnostics *diag.Diagnosti
 			SecurityName: types.StringValue(entry.Name), Version: types.StringValue(entry.Version), Inform: types.BoolPointerValue(entry.Inform),
 		}
 	}
-	model.Enabled = types.BoolValue(settings.V1V2.Enable)
 	model.Communities = toMap(ctx, r, "communities", communities, diagnostics)
 	model.TrapReceivers = toMap(ctx, r, "trap_receivers", receivers, diagnostics)
 	return model, nil
@@ -231,7 +230,7 @@ func (r *snmpV1V2Resource) write(ctx context.Context, plan snmpV1V2Model, diagno
 	if diagnostics.HasError() {
 		return plan, nil
 	}
-	body := snmpV1V2{Enable: plan.Enabled.ValueBool(), Access: []snmpCommunity{}, TrapReceiver: []snmpTrap{}}
+	body := snmpV1V2{Access: []snmpCommunity{}, TrapReceiver: []snmpTrap{}}
 	for index, entry := range communities {
 		body.Access = append(body.Access, snmpCommunity{
 			Index: index, Community: entry.Community.ValueString(), GroupName: entry.GroupName.ValueString(),
@@ -245,10 +244,22 @@ func (r *snmpV1V2Resource) write(ctx context.Context, plan snmpV1V2Model, diagno
 		}
 		body.TrapReceiver = append(body.TrapReceiver, setReceiver(receiver, key))
 	}
-	if err := r.client.Do(ctx, http.MethodPut, snmpPath+"/v1v2", body, nil); err != nil {
+	if err := r.put(ctx, body); err != nil {
 		return plan, err
 	}
 	return r.read(ctx, diagnostics)
+}
+
+// put replaces the communities and trap receivers. It sends the value of
+// enable the switch has, because the switch uses it for all SNMP versions.
+func (r *snmpV1V2Resource) put(ctx context.Context, body snmpV1V2) error {
+	defer lock(r.client)()
+	settings, err := readSNMP(ctx, r.client)
+	if err != nil {
+		return err
+	}
+	body.Enable = settings.V1V2.Enable
+	return r.client.Do(ctx, http.MethodPut, snmpPath+"/v1v2", body, nil)
 }
 
 func (r *snmpV1V2Resource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -294,11 +305,13 @@ func (r *snmpV1V2Resource) Update(ctx context.Context, req resource.UpdateReques
 	}
 }
 
+// Delete removes the communities and trap receivers. SNMP stays enabled or
+// disabled as it is.
 func (r *snmpV1V2Resource) Delete(ctx context.Context, _ resource.DeleteRequest, resp *resource.DeleteResponse) {
 	if !configure.Ready(r.client, &resp.Diagnostics) {
 		return
 	}
-	if err := r.client.Do(ctx, http.MethodPut, snmpPath+"/v1v2", snmpV1V2{Access: []snmpCommunity{}, TrapReceiver: []snmpTrap{}}, nil); err != nil {
+	if err := r.put(ctx, snmpV1V2{Access: []snmpCommunity{}, TrapReceiver: []snmpTrap{}}); err != nil {
 		resp.Diagnostics.AddError("Error deleting fe_snmp_v1v2", err.Error())
 	}
 }

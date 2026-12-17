@@ -17,6 +17,10 @@ import (
 )
 
 // The SNMP behaviour was measured on Fabric Engine 9.4.0.0.
+//
+// The device has one setting that enables SNMP for all versions. Both PUT
+// endpoints set it with "enable", and false when it is left out; the GET shows
+// it in v1v2.enable and v3.enable. PATCH cannot change it.
 
 const (
 	snmpPath = "/v0/configuration/snmp"
@@ -296,6 +300,7 @@ func (d *Device) putSNMPV1V2(w http.ResponseWriter, path string, body []byte) {
 		settings.TrapReceiver = []SNMPTrap{}
 	}
 	d.snmp.V1V2 = settings
+	d.snmp.V3.Enable = settings.Enable // one setting for all versions
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -342,5 +347,6 @@ func (d *Device) putSNMPV3(w http.ResponseWriter, path string, body []byte) {
 		settings.TrapReceiver = []SNMPTrap{}
 	}
 	d.snmp.V3 = settings
+	d.snmp.V1V2.Enable = settings.Enable // one setting for all versions
 	w.WriteHeader(http.StatusNoContent)
 }

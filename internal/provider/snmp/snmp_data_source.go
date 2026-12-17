@@ -28,8 +28,7 @@ type snmpDataModel struct {
 	Contact       types.String         `tfsdk:"contact"`
 	Location      types.String         `tfsdk:"location"`
 	EngineID      types.String         `tfsdk:"engine_id"`
-	V1V2Enabled   types.Bool           `tfsdk:"v1v2_enabled"`
-	V3Enabled     types.Bool           `tfsdk:"v3_enabled"`
+	Enabled       types.Bool           `tfsdk:"enabled"`
 	Communities   []communityDataModel `tfsdk:"communities"`
 	Users         []userDataModel      `tfsdk:"users"`
 	Groups        []groupDataModel     `tfsdk:"groups"`
@@ -92,9 +91,8 @@ func (d *snmpDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, r
 		MarkdownDescription: "Reads the SNMP configuration of the switch. Communities, passwords and keys are left out, so the result can be used in outputs.",
 		Attributes: map[string]schema.Attribute{
 			"name": text("System name (`sysName`)."), "contact": text("Contact (`sysContact`)."), "location": text("Location (`sysLocation`)."),
-			"engine_id":    text("SNMPv3 engine ID of the switch."),
-			"v1v2_enabled": schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether SNMPv1 and SNMPv2c are enabled."},
-			"v3_enabled":   schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether SNMPv3 is enabled."},
+			"engine_id": text("SNMPv3 engine ID of the switch."),
+			"enabled":   schema.BoolAttribute{Computed: true, MarkdownDescription: "Whether the SNMP agent is enabled, for all versions."},
 			"communities": list("SNMPv1/v2c communities, without the community strings and without the entries the switch adds for its management VRFs.", map[string]schema.Attribute{
 				"index": text("Index of the community."), "group_name": text("SNMP group."), "security_name": text("Security name."), "vr_name": text("VRF."),
 			}),
@@ -137,7 +135,7 @@ func (d *snmpDataSource) Read(ctx context.Context, _ datasource.ReadRequest, res
 	text := types.StringValue
 	model := snmpDataModel{
 		Name: types.StringPointerValue(settings.Name), Contact: types.StringPointerValue(settings.Contact), Location: types.StringPointerValue(settings.Location),
-		EngineID: text(settings.EngineID), V1V2Enabled: types.BoolValue(settings.V1V2.Enable), V3Enabled: types.BoolValue(settings.V3.Enable),
+		EngineID: text(settings.EngineID), Enabled: types.BoolValue(settings.V1V2.Enable),
 		Communities: []communityDataModel{}, Users: []userDataModel{}, Groups: []groupDataModel{}, Views: []viewDataModel{}, TrapReceivers: []trapDataModel{},
 	}
 	for _, entry := range settings.V1V2.Access {

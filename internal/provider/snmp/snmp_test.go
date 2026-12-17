@@ -7,12 +7,16 @@ import (
 	"context"
 	"encoding/hex"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"terraform-provider-fe/internal/provider/client"
 )
 
 // TestLocalizedKey uses the examples of RFC 3414, A.3.
@@ -47,6 +51,55 @@ func TestWithoutDerived(t *testing.T) {
 	want := []snmpCommunity{entry("first", "public", defaultVRF), entry("firstother", "other", "MgmtRouter"), entry("mgmt", "public2::512", "MgmtRouter")}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// TestWithEnable checks the request that enables or disables SNMP: it keeps
+// the entries and has no inform for v1, which the switch refuses.
+func TestWithEnable(t *testing.T) {
+	no, yes := false, true
+	receiver := func(version string, inform *bool) snmpTrap {
+		return setReceiver(snmpTrap{Name: "readview", Version: version, Inform: inform}, "192.0.2.10:162")
+	}
+	current := snmpV1V2{
+		Enable:       true,
+		Access:       []snmpCommunity{{Index: "mon", Community: "secret", GroupName: "readgrp", SecurityName: "readview", VrName: defaultVRF}},
+		TrapReceiver: []snmpTrap{receiver(versionV1, &no), receiver("v2c", &yes), receiver("v2c", &no)},
+	}
+	want := snmpV1V2{Access: current.Access, TrapReceiver: []snmpTrap{receiver(versionV1, nil), receiver("v2c", &yes), receiver("v2c", &no)}}
+	if got := withEnable(current, false); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	if current.TrapReceiver[0].Inform == nil {
+		t.Error("the settings read from the switch were changed")
+	}
+	// The lists are never left out: the switch would be asked for null.
+	if got := withEnable(snmpV1V2{}, true); !got.Enable || got.Access == nil || got.TrapReceiver == nil {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// TestLock checks that only one caller at a time holds the lock of a switch,
+// and that switches do not wait for each other.
+func TestLock(t *testing.T) {
+	first, second := &client.Client{}, &client.Client{}
+	unlockSecond := lock(second)
+	defer unlockSecond() // held all the time: first must not wait for it
+	count := 0
+	var group sync.WaitGroup
+	for range 50 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			defer lock(first)()
+			read := count // the race detector reports this without the lock
+			runtime.Gosched()
+			count = read + 1
+		}()
+	}
+	group.Wait()
+	if count != 50 {
+		t.Errorf("got %d, want 50: two callers had the lock at once", count)
 	}
 }
 

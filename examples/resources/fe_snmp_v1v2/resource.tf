@@ -6,8 +6,6 @@ variable "snmp_community" {
 # One read-only community. The communities "public" and "private" of the
 # factory settings are removed.
 resource "fe_snmp_v1v2" "this" {
-  enabled = true
-
   communities = {
     monitoring = {
       community     = var.snmp_community

@@ -3,12 +3,12 @@
 page_title: "fe_snmp_settings Resource - fe"
 subcategory: ""
 description: |-
-  Manages the system information of the SNMP agent. Settings left out of the configuration keep their value on the switch. Destroy only removes the resource from the Terraform state. Declare at most one of these resources per switch.
+  Manages the system information of the SNMP agent and whether it is enabled. Settings left out of the configuration keep their value on the switch. Destroy only removes the resource from the Terraform state: the settings, also enabled, stay as they are. Declare at most one of these resources per switch.
 ---
 
 # fe_snmp_settings (Resource)
 
-Manages the system information of the SNMP agent. Settings left out of the configuration keep their value on the switch. Destroy only removes the resource from the Terraform state. Declare at most one of these resources per switch.
+Manages the system information of the SNMP agent and whether it is enabled. Settings left out of the configuration keep their value on the switch. Destroy only removes the resource from the Terraform state: the settings, also `enabled`, stay as they are. Declare at most one of these resources per switch.
 
 ## Example Usage
 
@@ -17,6 +17,9 @@ resource "fe_snmp_settings" "this" {
   name     = "core-1"
   contact  = "noc@example.com"
   location = "Building 1, rack 4"
+
+  # One setting for SNMPv1, SNMPv2c and SNMPv3.
+  enabled = true
 }
 ```
 
@@ -26,6 +29,7 @@ resource "fe_snmp_settings" "this" {
 ### Optional
 
 - `contact` (String) Contact for the switch (`sysContact`).
+- `enabled` (Boolean) Whether the SNMP agent is enabled, for all versions. The switch has one setting for SNMPv1, SNMPv2c and SNMPv3.
 - `location` (String) Location of the switch (`sysLocation`).
 - `name` (String) System name (`sysName`). This is also the host name of the switch, shown in the CLI prompt. It must not contain white space.
 

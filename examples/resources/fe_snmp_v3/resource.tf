@@ -17,8 +17,6 @@ resource "fe_snmp_group" "monitoring" {
 
 # The user "initial" of the factory settings is removed.
 resource "fe_snmp_v3" "this" {
-  enabled = true
-
   users = {
     monitoring = {
       group_name = fe_snmp_group.monitoring.name

@@ -6,7 +6,8 @@ description: |-
   Manages SNMPv1 and SNMPv2c: communities and trap receivers. Communities are sent unencrypted; prefer fe_snmp_v3 where possible.
   The resource manages all entries. The switch can only replace them together, so entries that are not in the configuration are removed. The first plan warns about entries it will remove. Declare at most one of these resources per switch.
   A switch with factory settings has the communities public (read) and private (write). This resource removes them, also with communities = {}.
-  Destroy disables SNMPv1/v2c and removes all communities and trap receivers. The communities are stored in the Terraform state.
+  The switch has one setting that enables SNMP for all versions: set it with enabled of fe_snmp_settings. This resource does not change it.
+  Destroy removes all communities and trap receivers. It does not disable SNMP. The communities are stored in the Terraform state.
 ---
 
 # fe_snmp_v1v2 (Resource)
@@ -17,7 +18,9 @@ Manages SNMPv1 and SNMPv2c: communities and trap receivers. Communities are sent
 
 A switch with factory settings has the communities `public` (read) and `private` (write). This resource removes them, also with `communities = {}`.
 
-**Destroy disables SNMPv1/v2c and removes all communities and trap receivers.** The communities are stored in the Terraform state.
+The switch has one setting that enables SNMP for all versions: set it with `enabled` of `fe_snmp_settings`. This resource does not change it.
+
+**Destroy removes all communities and trap receivers.** It does not disable SNMP. The communities are stored in the Terraform state.
 
 ## Example Usage
 
@@ -30,8 +33,6 @@ variable "snmp_community" {
 # One read-only community. The communities "public" and "private" of the
 # factory settings are removed.
 resource "fe_snmp_v1v2" "this" {
-  enabled = true
-
   communities = {
     monitoring = {
       community     = var.snmp_community
@@ -55,7 +56,6 @@ resource "fe_snmp_v1v2" "this" {
 ### Required
 
 - `communities` (Attributes Map) All communities, keyed by their index on the switch (1 to 26 characters). Use `{}` for none. The switch adds entries for its management VRFs to communities of the `GlobalRouter`; they are not shown. (see [below for nested schema](#nestedatt--communities))
-- `enabled` (Boolean) Whether SNMPv1 and SNMPv2c are enabled.
 - `trap_receivers` (Attributes Map) All trap receivers, keyed by IPv4 address and UDP port, for example `192.0.2.10:162`. Use `{}` for none. The switch does not allow the same receiver in both `fe_snmp_v1v2` and `fe_snmp_v3`. (see [below for nested schema](#nestedatt--trap_receivers))
 
 <a id="nestedatt--communities"></a>

@@ -15,6 +15,11 @@ Reads the SNMP configuration of the switch. Communities, passwords and keys are 
 ```terraform
 data "fe_snmp" "this" {}
 
+# One setting for SNMPv1, SNMPv2c and SNMPv3.
+output "snmp_enabled" {
+  value = data.fe_snmp.this.enabled
+}
+
 # Users without authentication, such as "initial" of the factory settings.
 output "snmp_users_without_authentication" {
   value = [for user in data.fe_snmp.this.users : user.username if user.type == "NO_AUTH"]
@@ -28,14 +33,13 @@ output "snmp_users_without_authentication" {
 
 - `communities` (Attributes List) SNMPv1/v2c communities, without the community strings and without the entries the switch adds for its management VRFs. (see [below for nested schema](#nestedatt--communities))
 - `contact` (String) Contact (`sysContact`).
+- `enabled` (Boolean) Whether the SNMP agent is enabled, for all versions.
 - `engine_id` (String) SNMPv3 engine ID of the switch.
 - `groups` (Attributes List) SNMP groups, one entry for each VRF, security model and level. (see [below for nested schema](#nestedatt--groups))
 - `location` (String) Location (`sysLocation`).
 - `name` (String) System name (`sysName`).
 - `trap_receivers` (Attributes List) Trap receivers of all versions. (see [below for nested schema](#nestedatt--trap_receivers))
 - `users` (Attributes List) SNMPv3 users. (see [below for nested schema](#nestedatt--users))
-- `v1v2_enabled` (Boolean) Whether SNMPv1 and SNMPv2c are enabled.
-- `v3_enabled` (Boolean) Whether SNMPv3 is enabled.
 - `views` (Attributes List) Views. (see [below for nested schema](#nestedatt--views))
 
 <a id="nestedatt--communities"></a>

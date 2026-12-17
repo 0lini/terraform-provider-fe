@@ -34,9 +34,8 @@ type snmpV3Resource struct{ client *client.Client }
 func NewSnmpV3Resource() resource.Resource { return &snmpV3Resource{} }
 
 type snmpV3Model struct {
-	Enabled       types.Bool `tfsdk:"enabled"`
-	Users         types.Map  `tfsdk:"users"`
-	TrapReceivers types.Map  `tfsdk:"trap_receivers"`
+	Users         types.Map `tfsdk:"users"`
+	TrapReceivers types.Map `tfsdk:"trap_receivers"`
 }
 
 type userModel struct {
@@ -79,9 +78,10 @@ func (r *snmpV3Resource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			"A switch with factory settings has the user `initial` without authentication. This resource removes it.\n\n" +
 			"Passwords are stored in the Terraform state. The switch only stores keys derived from them; the provider compares these " +
 			"keys, so a password changed on the switch is detected.\n\n" +
-			"**Destroy disables SNMPv3 and removes all users and trap receivers.**",
+			"The switch has one setting that enables SNMP for all versions: set it with `enabled` of `fe_snmp_settings`. This resource " +
+			"does not change it.\n\n" +
+			"**Destroy removes all users and trap receivers.** It does not disable SNMP.",
 		Attributes: map[string]schema.Attribute{
-			"enabled": schema.BoolAttribute{Required: true, MarkdownDescription: "Whether SNMPv3 is enabled."},
 			"users": schema.MapNestedAttribute{
 				Required: true, MarkdownDescription: "All users, keyed by the user name (1 to 32 characters). Use `{}` for none.",
 				Validators: []validator.Map{mapvalidator.KeysAre(name(32)...)},
@@ -220,7 +220,6 @@ func (r *snmpV3Resource) read(ctx context.Context, known types.Map, diagnostics 
 			Inform: types.BoolPointerValue(entry.Inform),
 		}
 	}
-	model.Enabled = types.BoolValue(settings.V3.Enable)
 	model.Users = toMap(ctx, r, "users", users, diagnostics)
 	model.TrapReceivers = toMap(ctx, r, "trap_receivers", receivers, diagnostics)
 	return model, nil
@@ -234,7 +233,7 @@ func (r *snmpV3Resource) write(ctx context.Context, plan snmpV3Model, diagnostic
 	if diagnostics.HasError() {
 		return plan, nil
 	}
-	body := snmpV3{Enable: plan.Enabled.ValueBool(), Access: []snmpUser{}, TrapReceiver: []snmpTrap{}}
+	body := snmpV3{Access: []snmpUser{}, TrapReceiver: []snmpTrap{}}
 	for name, user := range users {
 		// The type is derived: the switch accepts AUTH without a password and
 		// creates a user without authentication.
@@ -256,11 +255,23 @@ func (r *snmpV3Resource) write(ctx context.Context, plan snmpV3Model, diagnostic
 			Username: entry.Username.ValueString(), SecurityLevel: entry.SecurityLevel.ValueString(), Inform: entry.Inform.ValueBoolPointer(),
 		}, key))
 	}
-	if err := r.client.Do(ctx, http.MethodPut, snmpPath+"/v3", body, nil); err != nil {
+	if err := r.put(ctx, body); err != nil {
 		// Fabric Engine 9.4.0.0 removes the users before it adds the new ones.
 		return plan, fmt.Errorf("%w\n\nThe switch may have no SNMPv3 users now. Correct the configuration and apply again", err)
 	}
 	return r.read(ctx, plan.Users, diagnostics)
+}
+
+// put replaces the users and trap receivers. It sends the value of enable the
+// switch has, because the switch uses it for all SNMP versions.
+func (r *snmpV3Resource) put(ctx context.Context, body snmpV3) error {
+	defer lock(r.client)()
+	settings, err := readSNMP(ctx, r.client)
+	if err != nil {
+		return err
+	}
+	body.Enable = settings.V3.Enable
+	return r.client.Do(ctx, http.MethodPut, snmpPath+"/v3", body, nil)
 }
 
 func (r *snmpV3Resource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -308,11 +319,13 @@ func (r *snmpV3Resource) Update(ctx context.Context, req resource.UpdateRequest,
 	}
 }
 
+// Delete removes the users and trap receivers. SNMP stays enabled or disabled
+// as it is.
 func (r *snmpV3Resource) Delete(ctx context.Context, _ resource.DeleteRequest, resp *resource.DeleteResponse) {
 	if !configure.Ready(r.client, &resp.Diagnostics) {
 		return
 	}
-	if err := r.client.Do(ctx, http.MethodPut, snmpPath+"/v3", snmpV3{Access: []snmpUser{}, TrapReceiver: []snmpTrap{}}, nil); err != nil {
+	if err := r.put(ctx, snmpV3{Access: []snmpUser{}, TrapReceiver: []snmpTrap{}}); err != nil {
 		resp.Diagnostics.AddError("Error deleting fe_snmp_v3", err.Error())
 	}
 }

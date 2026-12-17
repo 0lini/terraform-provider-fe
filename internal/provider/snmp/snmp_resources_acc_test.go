@@ -6,6 +6,7 @@ package snmp_test
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -77,6 +78,7 @@ func TestAccSnmpSettings(t *testing.T) {
 		resource.TestStep{
 			Config: example(t, device, "fe_snmp_settings"),
 			Check: resource.ComposeAggregateTestCheckFunc(check(read, "core-1|noc@example.com|Building 1, rack 4"),
+				resource.TestCheckResourceAttr(address, "enabled", "true"),
 				resource.TestCheckResourceAttr(address, "engine_id", fakedevice.SNMPEngineID)),
 		},
 		resource.TestStep{ResourceName: address, ImportState: true, ImportStateId: "global", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "name"},
@@ -161,14 +163,14 @@ func TestAccSnmpV1V2(t *testing.T) {
 	fails := func(expected string, replacements ...string) resource.TestStep {
 		return resource.TestStep{PlanOnly: true, Config: example(t, device, "fe_snmp_v1v2", replacements...), ExpectError: regexp.MustCompile(expected)}
 	}
-	test(t, expect(read, "false"),
+	test(t, expect(read, "true"), // destroy removes the entries and leaves SNMP enabled
 		fails(`(?s)not\s+contain white space.*not shown`, "var.snmp_community", `"a?b"`),
 		fails(`Invalid secret`, "var.snmp_community", `"a::b"`),
 		fails(`must be an IPv4 address and a\s+port`, "192.0.2.10:162", "192.0.2.10"),
 		fails(`Unknown security name`, `"readview" #`, `"monitoring" #`),
 		fails(`Informs are not available in SNMPv1`, `"v2c"`, "\"v1\"\n      inform = true"),
 		resource.TestStep{Config: config, Check: check(read, configured)},
-		resource.TestStep{ResourceName: address, ImportState: true, ImportStateId: "global", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "enabled"},
+		resource.TestStep{ResourceName: address, ImportState: true, ImportStateId: "global", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "communities.%"},
 		resource.TestStep{ // a community added on the switch is removed again
 			PreConfig: func() {
 				device.ChangeSNMP(func(s *fakedevice.SNMP) {
@@ -182,8 +184,8 @@ func TestAccSnmpV1V2(t *testing.T) {
 			Check:  resource.TestCheckResourceAttr(address, "trap_receivers.%", "2"),
 		},
 		resource.TestStep{
-			Config: acctest.ProviderConfig(device) + "resource \"fe_snmp_v1v2\" \"this\" {\n  enabled = false\n  communities = {}\n  trap_receivers = {}\n}\n",
-			Check:  check(read, "false"),
+			Config: acctest.ProviderConfig(device) + "resource \"fe_snmp_v1v2\" \"this\" {\n  communities = {}\n  trap_receivers = {}\n}\n",
+			Check:  check(read, "true"),
 		},
 		resource.TestStep{Config: config, Check: check(read, configured)},
 	)
@@ -222,14 +224,14 @@ func TestAccSnmpV3(t *testing.T) {
 	fails := func(expected string, replacements ...string) resource.TestStep {
 		return resource.TestStep{PlanOnly: true, Config: example(t, device, "fe_snmp_v3", replacements...), ExpectError: regexp.MustCompile(expected)}
 	}
-	test(t, expect(read, "false"),
+	test(t, expect(read, "true"), // destroy removes the entries and leaves SNMP enabled
 		fails(`Encryption without authentication`, authBlock, ""),
 		fails(`Unknown SNMPv3 user`, `username       = "monitoring"`, `username = "other"`),
 		fails(`Invalid secret`, "var.snmp_auth_password", `"1234567"`),
 		fails(`Invalid secret`, "var.snmp_auth_password", `"12345678?"`),
 		resource.TestStep{Config: config, Check: check(read, configured)},
 		resource.TestStep{
-			ResourceName: address, ImportState: true, ImportStateId: "global", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "enabled",
+			ResourceName: address, ImportState: true, ImportStateId: "global", ImportStateVerify: true, ImportStateVerifyIdentifierAttribute: "users.%",
 			ImportStateVerifyIgnore: []string{"users.monitoring.authentication.password", "users.monitoring.encryption.password"},
 		},
 		resource.TestStep{ // a password changed on the switch
@@ -264,8 +266,137 @@ func TestAccSnmpSameReceiver(t *testing.T) {
 	device := fakedevice.New(t)
 	config := example(t, device, "fe_snmp_v1v2", "192.0.2.10", "192.0.2.20") + acctest.Example(t, "resources/fe_snmp_group/resource.tf")
 	v3 := example(t, device, "fe_snmp_v3")
-	config += strings.Replace(v3[strings.Index(v3, "# The user"):], "enabled = true", "enabled = true\n  depends_on = [fe_snmp_v1v2.this]", 1)
+	config += strings.Replace(v3[strings.Index(v3, "# The user"):], "\" {\n", "\" {\n  depends_on = [fe_snmp_v1v2.this]\n", 1)
 	test(t, func() error { return nil }, resource.TestStep{Config: config, ExpectError: regexp.MustCompile(`Duplicate target address`)})
+}
+
+// summary returns what the SNMP versions share and own on the device: whether
+// each is enabled, the communities, the v1/v2c trap receivers and the users.
+func summary(device *fakedevice.Device) func() string {
+	return func() string {
+		s := device.SNMP()
+		var communities, receivers, users []string
+		for _, c := range s.V1V2.Access {
+			communities = append(communities, c.Index+"="+c.Community)
+		}
+		for _, r := range s.V1V2.TrapReceiver {
+			receivers = append(receivers, fmt.Sprintf("%s:%d/%s/%t", r.IPAddress.Address, r.Port, r.Version, r.Inform))
+		}
+		for _, u := range s.V3.Access {
+			users = append(users, u.Username+"/"+u.Type)
+		}
+		for _, r := range s.V3.TrapReceiver {
+			users = append(users, fmt.Sprintf("%s:%d", r.IPAddress.Address, r.Port))
+		}
+		slices.Sort(communities)
+		slices.Sort(receivers)
+		return fmt.Sprintf("v1v2 %t, v3 %t\n%s\n%s\n%s", s.V1V2.Enable, s.V3.Enable, strings.Join(communities, ","), strings.Join(receivers, ","), strings.Join(users, ","))
+	}
+}
+
+func setEnabled(device *fakedevice.Device, enabled bool) {
+	device.ChangeSNMP(func(s *fakedevice.SNMP) { s.V1V2.Enable, s.V3.Enable = enabled, enabled })
+	device.ResetRequests()
+}
+
+const (
+	summaryCommunities = "monitoring=monitor-1,monitoringvrf512=monitor-1::512"
+	summaryUsers       = "monitoring/PRIV,192.0.2.20:162"
+)
+
+// TestAccSnmpVersionsTogether covers the one setting of the switch that enables
+// all SNMP versions: fe_snmp_v1v2 and fe_snmp_v3 leave it as it is, also when
+// one of them is destroyed, and do not touch each other's entries.
+func TestAccSnmpVersionsTogether(t *testing.T) {
+	device := fakedevice.New(t)
+	read := summary(device)
+	v1v2 := example(t, device, "fe_snmp_v1v2")
+	v3 := example(t, device, "fe_snmp_v3")
+	v3 = v3[strings.Index(v3, "resource \"fe_snmp_group\""):]
+	const receiver = "192.0.2.10:162/v2c/false"
+	state := func(enabled bool, communities, receivers, users string) string {
+		return fmt.Sprintf("v1v2 %t, v3 %t\n%s\n%s\n%s", enabled, enabled, communities, receivers, users)
+	}
+	test(t, expect(read, state(true, "", "", "")),
+		resource.TestStep{ // SNMP is disabled and stays so; the plan after the apply is empty
+			PreConfig: func() { setEnabled(device, false) },
+			Config:    v1v2 + v3, Check: check(read, state(false, summaryCommunities, receiver, summaryUsers)),
+		},
+		resource.TestStep{Config: v1v2, Check: check(read, state(false, summaryCommunities, receiver, ""))},
+		resource.TestStep{
+			PreConfig: func() { setEnabled(device, true) },
+			Config:    v1v2 + v3, Check: check(read, state(true, summaryCommunities, receiver, summaryUsers)),
+		},
+		resource.TestStep{PlanOnly: true, Config: v1v2 + v3},
+		// Destroying one version leaves SNMP enabled and the other version as it is.
+		resource.TestStep{Config: v1v2, Check: check(read, state(true, summaryCommunities, receiver, ""))},
+		resource.TestStep{Config: v1v2 + v3, Check: check(read, state(true, summaryCommunities, receiver, summaryUsers))},
+		resource.TestStep{Config: acctest.ProviderConfig(device) + variables + v3, Check: check(read, state(true, "", "", summaryUsers))},
+	)
+}
+
+// TestAccSnmpEnabled covers enabled of fe_snmp_settings: it sets the switch
+// for all versions and keeps the communities, trap receivers and users.
+func TestAccSnmpEnabled(t *testing.T) {
+	device := fakedevice.New(t)
+	const address = "fe_snmp_settings.this"
+	read := summary(device)
+	// A receiver with version v1 as well: the switch refuses inform for it.
+	versions := example(t, device, "fe_snmp_v1v2", "\"v2c\"\n    }\n", "\"v2c\"\n      inform = true\n    }\n    \"192.0.2.10:1162\" = {\n      security_name = \"readview\"\n      version = \"v1\"\n    }\n")
+	v3 := example(t, device, "fe_snmp_v3")
+	versions += v3[strings.Index(v3, "resource \"fe_snmp_group\""):]
+	settings := func(replacements ...string) string {
+		config := example(t, device, "fe_snmp_settings", replacements...)
+		return versions + config[strings.Index(config, "resource \"fe_snmp_settings\""):]
+	}
+	const enabledLine = "\n  # One setting for SNMPv1, SNMPv2c and SNMPv3.\n  enabled = true\n"
+	state := func(enabled bool) string {
+		return fmt.Sprintf("v1v2 %t, v3 %t\n%s\n192.0.2.10:1162/v1/false,192.0.2.10:162/v2c/true\n%s", enabled, enabled, summaryCommunities, summaryUsers)
+	}
+	puts := func(want int) resource.TestCheckFunc {
+		return resource.ComposeAggregateTestCheckFunc(
+			acctest.CheckRequestCount(device, "PUT", "/v0/configuration/snmp/v1v2", want),
+			acctest.CheckRequestCount(device, "PUT", "/v0/configuration/snmp/v3", 0))
+	}
+	test(t, expect(read, "v1v2 true, v3 true\n\n\n"),
+		resource.TestStep{ // created together with the versions, in any order
+			Config: settings("enabled = true", "enabled = false"),
+			Check:  resource.ComposeAggregateTestCheckFunc(check(read, state(false)), resource.TestCheckResourceAttr(address, "enabled", "false")),
+		},
+		resource.TestStep{
+			PreConfig: device.ResetRequests, Config: settings(), ConfigPlanChecks: action(address, plancheck.ResourceActionUpdate),
+			Check: resource.ComposeAggregateTestCheckFunc(check(read, state(true)), resource.TestCheckResourceAttr(address, "enabled", "true"), puts(1)),
+		},
+		resource.TestStep{ // another setting does not send the communities again
+			PreConfig: device.ResetRequests, Config: settings("rack 4", "rack 5"), ConfigPlanChecks: action(address, plancheck.ResourceActionUpdate),
+			Check: resource.ComposeAggregateTestCheckFunc(check(read, state(true)), puts(0)),
+		},
+		resource.TestStep{ // left out: the value of the switch stays, also when it changes there
+			PreConfig:        func() { setEnabled(device, false) },
+			Config:           settings("rack 4", "rack 5", enabledLine, ""),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+			Check:            resource.ComposeAggregateTestCheckFunc(check(read, state(false)), resource.TestCheckResourceAttr(address, "enabled", "false"), puts(0)),
+		},
+		resource.TestStep{ // drift
+			PreConfig: device.ResetRequests, Config: settings("rack 4", "rack 5"), ConfigPlanChecks: action(address, plancheck.ResourceActionUpdate),
+			Check: resource.ComposeAggregateTestCheckFunc(check(read, state(true)), puts(1)),
+		},
+	)
+}
+
+// TestAccSnmpEnabledLeftOut creates fe_snmp_settings without enabled on a
+// switch with SNMP disabled: it stays disabled.
+func TestAccSnmpEnabledLeftOut(t *testing.T) {
+	device := fakedevice.New(t)
+	read := summary(device)
+	const disabled = "v1v2 false, v3 false\nfirst=public,firstisisRemote=public::isisRemote,firstvrf512=public::512,second=private," +
+		"secondisisRemote=private::isisRemote,secondvrf512=private::512\n\ninitial/NO_AUTH"
+	test(t, expect(read, disabled), resource.TestStep{
+		PreConfig: func() { setEnabled(device, false) },
+		Config:    example(t, device, "fe_snmp_settings", "\n  # One setting for SNMPv1, SNMPv2c and SNMPv3.\n  enabled = true\n", ""),
+		Check: resource.ComposeAggregateTestCheckFunc(check(read, disabled), resource.TestCheckResourceAttr("fe_snmp_settings.this", "enabled", "false"),
+			acctest.CheckRequestCount(device, "PUT", "/v0/configuration/snmp/v1v2", 0)),
+	})
 }
 
 func TestAccSnmpDataSource(t *testing.T) {
@@ -279,6 +410,7 @@ func TestAccSnmpDataSource(t *testing.T) {
 		resource.TestStep{ // factory settings
 			Config: acctest.ProviderConfig(device) + source, ConfigStateChecks: without(knownvalue.StringExact("initial")),
 			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(address, "enabled", "true"),
 				resource.TestCheckResourceAttr(address, "communities.#", "2"),
 				resource.TestCheckResourceAttr(address, "communities.0.index", "first"),
 				resource.TestCheckResourceAttr(address, "engine_id", fakedevice.SNMPEngineID),

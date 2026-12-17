@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -72,6 +73,12 @@ type snmpView struct {
 
 // snmpV1V2 and snmpV3 are PUT as a whole: the switch removes every entry that
 // is not in the request, so the lists must never be left out by accident.
+//
+// Enable is one setting of the switch for all versions (measured on Fabric
+// Engine 9.4.0.0): a PUT of v1v2 also sets it for v3 and the other way round,
+// and a GET shows the same value in both. A PUT without it sets it to false,
+// so every PUT sends the value the switch has, see lock. Only
+// fe_snmp_settings changes it.
 type snmpV1V2 struct {
 	Enable       bool            `json:"enable"`
 	Access       []snmpCommunity `json:"access"`
@@ -130,6 +137,36 @@ func readSNMP(ctx context.Context, apiClient *client.Client) (*snmpSettings, err
 	}
 	settings.V1V2.Access = withoutDerived(settings.V1V2.Access)
 	return &settings, nil
+}
+
+// locks has one lock for each switch, keyed by its *client.Client.
+var locks sync.Map
+
+// lock waits until no other resource changes the SNMP settings of the switch
+// and returns the function that releases them. Hold it from the read to the
+// PUT: fe_snmp_settings, fe_snmp_v1v2 and fe_snmp_v3 send values they have
+// read before, and Terraform applies them in parallel.
+func lock(apiClient *client.Client) (unlock func()) {
+	value, _ := locks.LoadOrStore(apiClient, &sync.Mutex{})
+	mutex, ok := value.(*sync.Mutex)
+	if !ok { // locks only holds values stored here
+		return func() {}
+	}
+	mutex.Lock()
+	return mutex.Unlock
+}
+
+// withEnable returns the body that sets the switch for all SNMP versions on or
+// off and leaves the communities and trap receivers of current as they are.
+func withEnable(current snmpV1V2, enable bool) snmpV1V2 {
+	body := snmpV1V2{Enable: enable, Access: append([]snmpCommunity{}, current.Access...), TrapReceiver: []snmpTrap{}}
+	for _, receiver := range current.TrapReceiver {
+		if receiver.Version == versionV1 {
+			receiver.Inform = nil // the switch refuses any value for v1
+		}
+		body.TrapReceiver = append(body.TrapReceiver, receiver)
+	}
+	return body
 }
 
 // withoutDerived drops the entries the switch adds to a community of the

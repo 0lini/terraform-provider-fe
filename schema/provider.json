@@ -1061,6 +1061,10 @@
         "type": "tftypes.String",
         "computed": true
       },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
       "engine_id": {
         "type": "tftypes.String",
         "computed": true
@@ -1159,14 +1163,6 @@
       },
       "users.username": {
         "type": "tftypes.String",
-        "computed": true
-      },
-      "v1v2_enabled": {
-        "type": "tftypes.Bool",
-        "computed": true
-      },
-      "v3_enabled": {
-        "type": "tftypes.Bool",
         "computed": true
       },
       "views": {
@@ -2308,6 +2304,11 @@
         "optional": true,
         "computed": true
       },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
       "engine_id": {
         "type": "tftypes.String",
         "computed": true
@@ -2346,10 +2347,6 @@
         "optional": true,
         "computed": true
       },
-      "enabled": {
-        "type": "tftypes.Bool",
-        "required": true
-      },
       "trap_receivers": {
         "type": "nested map",
         "required": true
@@ -2369,10 +2366,6 @@
       }
     },
     "fe_snmp_v3": {
-      "enabled": {
-        "type": "tftypes.Bool",
-        "required": true
-      },
       "trap_receivers": {
         "type": "nested map",
         "required": true

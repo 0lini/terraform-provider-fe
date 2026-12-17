@@ -7,7 +7,8 @@ description: |-
   The resource manages all entries. The switch can only replace them together, so entries that are not in the configuration are removed. The first plan warns about entries it will remove. Declare at most one of these resources per switch.
   A switch with factory settings has the user initial without authentication. This resource removes it.
   Passwords are stored in the Terraform state. The switch only stores keys derived from them; the provider compares these keys, so a password changed on the switch is detected.
-  Destroy disables SNMPv3 and removes all users and trap receivers.
+  The switch has one setting that enables SNMP for all versions: set it with enabled of fe_snmp_settings. This resource does not change it.
+  Destroy removes all users and trap receivers. It does not disable SNMP.
 ---
 
 # fe_snmp_v3 (Resource)
@@ -20,7 +21,9 @@ A switch with factory settings has the user `initial` without authentication. Th
 
 Passwords are stored in the Terraform state. The switch only stores keys derived from them; the provider compares these keys, so a password changed on the switch is detected.
 
-**Destroy disables SNMPv3 and removes all users and trap receivers.**
+The switch has one setting that enables SNMP for all versions: set it with `enabled` of `fe_snmp_settings`. This resource does not change it.
+
+**Destroy removes all users and trap receivers.** It does not disable SNMP.
 
 ## Example Usage
 
@@ -44,8 +47,6 @@ resource "fe_snmp_group" "monitoring" {
 
 # The user "initial" of the factory settings is removed.
 resource "fe_snmp_v3" "this" {
-  enabled = true
-
   users = {
     monitoring = {
       group_name = fe_snmp_group.monitoring.name
@@ -74,7 +75,6 @@ resource "fe_snmp_v3" "this" {
 
 ### Required
 
-- `enabled` (Boolean) Whether SNMPv3 is enabled.
 - `trap_receivers` (Attributes Map) All trap receivers, keyed by IPv4 address and UDP port, for example `192.0.2.10:162`. Use `{}` for none. The switch does not allow the same receiver in both `fe_snmp_v1v2` and `fe_snmp_v3`. (see [below for nested schema](#nestedatt--trap_receivers))
 - `users` (Attributes Map) All users, keyed by the user name (1 to 32 characters). Use `{}` for none. (see [below for nested schema](#nestedatt--users))
 
