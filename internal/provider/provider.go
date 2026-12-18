@@ -29,6 +29,7 @@ import (
 	"terraform-provider-fe/internal/provider/ethernet"
 	"terraform-provider-fe/internal/provider/lag"
 	"terraform-provider-fe/internal/provider/misc"
+	"terraform-provider-fe/internal/provider/mlag"
 	"terraform-provider-fe/internal/provider/spbm"
 	"terraform-provider-fe/internal/provider/vlan"
 )
@@ -327,6 +328,7 @@ func (p *fabricEngineProvider) DataSources(_ context.Context) []func() datasourc
 		lag.NewLagsDataSource,
 		lag.NewLagStateDataSource,
 		lag.NewLagStatesDataSource,
+		mlag.NewMlagPeerStateDataSource,
 		vlan.NewVlanDataSource,
 		vlan.NewVlansDataSource,
 		vlan.NewVlanStateDataSource,

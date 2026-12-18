@@ -67,6 +67,7 @@ func TestProviderRegistration(t *testing.T) {
 		"fe_vlans_state",
 		"fe_vlan",
 		"fe_vlans",
+		"fe_mlag_peer_state",
 	}
 	var dataSourceNames []string
 	for _, factory := range provider.DataSources(ctx) {

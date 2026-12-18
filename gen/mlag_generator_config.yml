@@ -1,0 +1,18 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+# Requires a modified OpenAPI input, see "MLAG peer (vIST)" in README.md.
+
+provider:
+  name: fe
+
+data_sources:
+  mlag_peer_state:
+    read:
+      path: /v0/state/mlag/peers
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - peerId

@@ -29,8 +29,7 @@ func TestAccSpbmIsisAreas(t *testing.T) {
 	}
 	instances := map[string]map[string]any{}
 	peer := map[string]any{"peerId": "Default"}
-	disabledArea := ""
-	posts, deletes := 0, 0
+	posts, deletes, vlanReads := 0, 0, 0
 	blockVlanRemoval := false
 	const root = "/rest/openapi/v0/configuration/spbm/isis"
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -57,7 +56,9 @@ func TestAccSpbmIsisAreas(t *testing.T) {
 			}
 			return
 		}
+		// The vIST VLAN is read by the apply, before IS-IS is disabled.
 		if request.Method == http.MethodGet && request.URL.Path == "/rest/openapi/v0/configuration/vlan/4000" {
+			vlanReads++
 			fmt.Fprint(writer, `{"addressList":[{"address":{"ipAddressType":"IPv4","address":"192.0.2.1","maskLength":24}}],"taggedInterfaces":[],"untaggedInterfaces":[]}`)
 			return
 		}
@@ -155,8 +156,9 @@ func TestAccSpbmIsisAreas(t *testing.T) {
 			if request.URL.Path == "/rest/openapi/v0/configuration/mlag/peers/Default" {
 				if body["vistVlanId"] == float64(0) {
 					address, _ := body["peerIpAddress"].(map[string]any)
-					if len(body) != 2 || len(address) != 2 || address["ipAddressType"] != "IPv4" || address["address"] != "0.0.0.0" || disabledArea == "" || settings[disabledArea]["sysAdminState"] != "OFF" {
-						t.Errorf("invalid reset or ISIS not disabled: body=%v area=%s", body, disabledArea)
+					if len(body) != 5 || len(address) != 2 || address["ipAddressType"] != "IPv4" || address["address"] != "0.0.0.0" || body["peerSysId"] != "0000.0000.0000" ||
+						body["virtualBmac"] != "00:00:00:00:00:00" || body["lacpSmltSysId"] != "00:00:00:00:00:00" {
+						t.Errorf("invalid reset: body=%v", body)
 						writer.WriteHeader(http.StatusUnprocessableEntity)
 						return
 					}
@@ -164,10 +166,11 @@ func TestAccSpbmIsisAreas(t *testing.T) {
 					writer.WriteHeader(http.StatusUnprocessableEntity)
 					fmt.Fprint(writer, `{"message":"Virtual IST already exists"}`)
 					return
-				} else {
-					if body["peerSysId"] != "0011.2233.4455" || body["peerIpAddress"] == nil || body["vistVlanId"] != float64(4000) {
-						t.Errorf("invalid peer PATCH: %v", body)
-					}
+				} else if len(body) != 3 || body["peerSysId"] != "0011.2233.4455" || body["peerIpAddress"] == nil || body["vistVlanId"] != float64(4000) {
+					t.Errorf("invalid peer PATCH: %v", body)
+				}
+				if settings["HOME"]["sysAdminState"] != "OFF" || settings["REMOTE"]["sysAdminState"] != "OFF" {
+					t.Errorf("the vIST changes while IS-IS is enabled: %v", settings)
 				}
 				for name, value := range body {
 					peer[name] = value
@@ -190,9 +193,6 @@ func TestAccSpbmIsisAreas(t *testing.T) {
 					writer.WriteHeader(http.StatusUnprocessableEntity)
 					fmt.Fprint(writer, `{"errorCode":422,"errorMessage":"ISIS - IS-IS is enabled, runtime change not allowed."}`)
 					return
-				}
-				if body["sysAdminState"] == "OFF" {
-					disabledArea = area
 				}
 			case root + "/7/areas/" + area:
 				if instances["HOME"] == nil {
@@ -288,10 +288,19 @@ data "fe_isis_global_settings" "this" {
 		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
-			{Config: withoutConfiguredPeers, PlanOnly: true, ExpectError: regexp.MustCompile("sys_admin_state ON requires")},
-			{Config: strings.ReplaceAll(initial, `"192.0.2.2"`, `"192.0.2.1"`), PlanOnly: true, ExpectError: regexp.MustCompile("Peer IP and local IP cannot be the same")},
-			{Config: strings.ReplaceAll(initial, `"192.0.2.2"`, `"192.0.3.2"`), PlanOnly: true, ExpectError: regexp.MustCompile("must be in the same subnet")},
-			{Config: initial, Check: resource.ComposeAggregateTestCheckFunc(
+			// IS-IS runs without a vIST.
+			{Config: withoutConfiguredPeers, PlanOnly: true, ExpectNonEmptyPlan: true},
+			// The plan does not read the vIST VLAN, which may not exist yet: the
+			// apply refuses a wrong peer address (TestAccIsisVistErrors).
+			{Config: strings.ReplaceAll(initial, `"192.0.2.2"`, `"192.0.2.1"`), PlanOnly: true, ExpectNonEmptyPlan: true},
+			{Config: strings.ReplaceAll(initial, `"192.0.2.2"`, `"192.0.3.2"`), PlanOnly: true, ExpectNonEmptyPlan: true},
+			{PreConfig: func() {
+				mutex.Lock()
+				defer mutex.Unlock()
+				if vlanReads != 0 {
+					t.Errorf("the plans read the vIST VLAN %d times", vlanReads)
+				}
+			}, Config: initial, Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("fe_spbm_instance.home", "id", "7"),
 				resource.TestCheckNoResourceAttr("fe_spbm_instance.home", "spbm_id"),
 				resource.TestCheckResourceAttr("fe_spbm_instance.home", "multicast_enabled", "true"),
@@ -300,6 +309,10 @@ data "fe_isis_global_settings" "this" {
 				resource.TestCheckResourceAttr("fe_isis_global_settings.home", "peer_sys_id", "0011.2233.4455"),
 				resource.TestCheckResourceAttr("fe_isis_global_settings.home", "peer_ip_address.address", "192.0.2.2"),
 				resource.TestCheckResourceAttr("fe_isis_global_settings.home", "vist_vlan_id", "4000"),
+				resource.TestCheckResourceAttr("fe_isis_global_settings.home", "virtual_bmac", "00:00:00:00:00:00"),
+				resource.TestCheckResourceAttr("fe_isis_global_settings.remote", "lacp_smlt_sys_id", "00:00:00:00:00:00"),
+				resource.TestCheckResourceAttr("data.fe_isis_global_settings.this", "virtual_bmac", "00:00:00:00:00:00"),
+				resource.TestCheckResourceAttr("data.fe_isis_global_settings.this", "lacp_smlt_sys_id", "00:00:00:00:00:00"),
 				resource.TestCheckResourceAttr("data.fe_spbm_instance.this", "spbm_instance.#", "2"),
 				resource.TestCheckResourceAttr("data.fe_isis_global_settings.this", "isis_global_settings.#", "2"),
 				resource.TestCheckResourceAttr("data.fe_isis_global_settings.this", "peer_sys_id", "0011.2233.4455"),

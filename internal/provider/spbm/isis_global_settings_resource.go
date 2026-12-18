@@ -5,18 +5,18 @@ package spbm
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/netip"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -26,8 +26,9 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"terraform-provider-fe/internal/provider/client"
 	"terraform-provider-fe/internal/provider/configure"
 	"terraform-provider-fe/internal/provider/isis"
@@ -57,6 +58,7 @@ type isisGlobalSettingsResourceModel struct {
 	IpTunnelOverlayEnabled       types.Bool   `tfsdk:"ip_tunnel_overlay_enabled"`
 	IpTunnelSourceAddress        types.String `tfsdk:"ip_tunnel_source_address"`
 	IpTunnelVrf                  types.String `tfsdk:"ip_tunnel_vrf"`
+	LacpSmltSysId                types.String `tfsdk:"lacp_smlt_sys_id"`
 	ManualAreaAddress            types.String `tfsdk:"manual_area_address"`
 	PeerSysId                    types.String `tfsdk:"peer_sys_id"`
 	PeerIpAddress                types.Object `tfsdk:"peer_ip_address"`
@@ -65,6 +67,7 @@ type isisGlobalSettingsResourceModel struct {
 	SysLevelSetOverloadEnabled   types.Bool   `tfsdk:"sys_level_set_overload_enabled"`
 	SysLevelSetOverloadThreshold types.Int64  `tfsdk:"sys_level_set_overload_threshold"`
 	SysName                      types.String `tfsdk:"sys_name"`
+	VirtualBmac                  types.String `tfsdk:"virtual_bmac"`
 	VistVlanId                   types.Int64  `tfsdk:"vist_vlan_id"`
 }
 
@@ -74,25 +77,69 @@ func (r *isisGlobalSettingsResource) Metadata(_ context.Context, req resource.Me
 
 func (r *isisGlobalSettingsResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = genIsisResource.IsisGlobalSettingsResourceSchema(ctx)
+	mac := regexp.MustCompile(`^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$`)
 	resp.Schema.Attributes["vist_vlan_id"] = schema.Int64Attribute{
 		Optional: true, Computed: true,
-		MarkdownDescription: "VLAN identifier of virtual inter-switch trunk - Fabric Engine (VOSS) only. Required in configuration or state if peer_ip_address is set. Tied to peerId Default, the only peer supported on VOSS. Sent together with the peer IP address in the MLAG PATCH. When explicitly configured and known, planning reads the VLAN and L2 I-SID configuration to verify an existing local IP interface, a distinct peer IP in the same subnet, empty tagged and untagged interface lists, and a CVLAN I-SID binding whose platformVlanId matches the chosen VLAN. These VLAN prerequisites must already exist on the device when planning runs. Destroy leaves it unchanged.",
-		Validators:          []validator.Int64{int64validator.Between(0, 4094)},
+		MarkdownDescription: "ID of the vIST VLAN, 1 to 4094, or 0 for no vIST. Needs `peer_ip_address`: the switch only accepts the two together. " +
+			"Set it from the `fe_vlan` resource, so that the VLAN is created first. With 0 the vIST is removed, and the other vIST settings must be left out or have their empty values. " +
+			"Keeps the value of the switch when omitted. Destroy leaves it unchanged.",
+		Validators: []validator.Int64{int64validator.Between(0, 4094)},
 	}
 	resp.Schema.Attributes["peer_sys_id"] = schema.StringAttribute{
 		Optional: true, Computed: true,
-		MarkdownDescription: "Device-wide SPBM SMLT partner system ID in xxxx.xxxx.xxxx hexadecimal format, tied to MLAG peerId Default because VOSS supports only one peer. Required in configuration or state when sys_admin_state is ON. This is the partner's ID, not the local sys_id. Destroy leaves it unchanged.",
+		MarkdownDescription: "IS-IS system ID of the other switch of the cluster, for example `0011.2233.4455`; not the `sys_id` of this switch. " +
+			"The switch reports it in lower case; upper case is the same value. `0000.0000.0000` is the empty value. Keeps the value of the switch when omitted. Destroy leaves it unchanged.",
 	}
 	resp.Schema.Attributes["peer_ip_address"] = schema.SingleNestedAttribute{
 		Optional: true, Computed: true,
-		MarkdownDescription: "Device-wide vIST partner address, tied to MLAG peerId Default because VOSS supports only one peer. Required in configuration or state when sys_admin_state is ON. Fabric Engine documents IPv4-only peer support; IPv6 is validated structurally but may be rejected by the device. Peer settings are shared by all areas; keep values consistent across resources. Destroy leaves them unchanged.",
+		MarkdownDescription: "IP address of the other switch of the cluster in the vIST VLAN. Needs `vist_vlan_id` in configuration or state. Keeps the value of the switch when omitted. Destroy leaves it unchanged.",
 		PlanModifiers:       []planmodifier.Object{objectplanmodifier.UseStateForUnknown()},
 		Attributes: map[string]schema.Attribute{
-			"ip_address_type": schema.StringAttribute{Required: true, MarkdownDescription: "Address family: IPv4 or IPv6. Maps to API ipAddressType."},
-			"address":         schema.StringAttribute{Required: true, MarkdownDescription: "Peer IP address matching ip_address_type. Maps to API address."},
+			"ip_address_type": schema.StringAttribute{Required: true, MarkdownDescription: "Address family: `IPv4` or `IPv6`. Fabric Engine documents IPv4 only for the vIST; IPv6 is checked for its format and left to the switch."},
+			"address":         schema.StringAttribute{Required: true, MarkdownDescription: "The IP address, of the family of `ip_address_type`. `0.0.0.0` is the empty value, only valid with `vist_vlan_id = 0`."},
 		},
 	}
-	resp.Schema.MarkdownDescription = "Manages ISIS global settings for one HOME or REMOTE area. Declare at most one resource per area and device. Create adopts existing area settings. Peer changes temporarily disable ISIS for the area, reset the Default peer to IPv4 0.0.0.0 and VLAN 0, apply the desired peer settings, then apply the remaining ISIS settings and restore the planned or existing admin state. Successful intermediate steps are saved in state; a later failure can leave ISIS disabled or the peer reset until the configuration is reapplied. No-op updates do not reset the peer. Omitted settings are preserved. HOME-only fields cannot be configured for REMOTE. Destroy removes Terraform state without resetting device settings. Import using the area name, for example `terraform import fe_isis_global_settings.home HOME`. A setting that the switch only accepts while IS-IS is disabled, such as sys_id, is applied by disabling IS-IS in every area and enabling it again: the switch leaves the fabric for a moment, so do not change it on a switch that is only managed through the fabric. If the switch does not enable IS-IS with the new value, the previous one is restored. A switch with a configured SPBM nickname does that for a new sys_id, because it wants the nickname changed in the same step, which two resources cannot do (Fabric Engine 9.4.0.0: 'After changing ISIS system-id, SPBM nick-name must also be changed'): set sys_id before the nickname is configured."
+	resp.Schema.Attributes["virtual_bmac"] = schema.StringAttribute{
+		Optional: true, Computed: true,
+		MarkdownDescription: "Virtual backbone MAC address of the cluster. The switch reports it in lower case; upper case is the same value. Both switches need the same value, which must be " +
+			"unique in the fabric. Required on switches with a configured IS-IS system ID (`sys_id`) that have a `peer_sys_id`: they do not enable IS-IS without it. Omit it on " +
+			"switches with an automatically assigned system ID, which choose the address themselves and replace a configured one: every apply then fails with an error that names both addresses, until `virtual_bmac` is removed from the configuration. " +
+			"`00:00:00:00:00:00` is the empty value. When omitted, the value of the switch is kept; it is known after apply when anything else changes, because the switch may choose another one when IS-IS starts. Destroy leaves it unchanged.",
+		Validators: []validator.String{
+			stringvalidator.RegexMatches(mac, "must be a MAC address, for example 02:00:00:00:00:01"),
+			stringvalidator.RegexMatches(regexp.MustCompile(`^.[02468aceACE]`), "must not be a multicast address: the second digit must be even"),
+		},
+	}
+	resp.Schema.Attributes["lacp_smlt_sys_id"] = schema.StringAttribute{
+		Optional: true, Computed: true,
+		MarkdownDescription: "System ID for LACP on SMLTs, a MAC address. The switch reports it in lower case; upper case is the same value. Both switches need the same value. The switch accepts a change while IS-IS is enabled. " +
+			"`00:00:00:00:00:00` is the empty value. Keeps the value of the switch when omitted. Destroy leaves it unchanged.",
+		Validators: []validator.String{stringvalidator.RegexMatches(mac, "must be a MAC address, for example 02:00:00:00:00:01")},
+	}
+	resp.Schema.MarkdownDescription = "Manages the IS-IS global settings of one HOME or REMOTE area, and the virtual IST (vIST) to the other switch of a cluster. " +
+		"Declare at most one resource per area and device. Create adopts existing settings. Omitted settings are preserved. HOME-only fields cannot be configured for REMOTE. " +
+		"Destroy removes Terraform state without resetting device settings. Import using the area name, for example `terraform import fe_isis_global_settings.home HOME`.\n\n" +
+		"A setting that the switch only accepts while IS-IS is disabled, such as sys_id, is applied by disabling IS-IS in every area and enabling it again: the switch leaves the fabric for a moment, so do not change it on a switch that is only managed through the fabric. If the switch does not enable IS-IS with the new value, the previous one is restored. A switch with a configured SPBM nickname does that for a new sys_id, because it wants the nickname changed in the same step, which two resources cannot do (Fabric Engine 9.4.0.0: 'After changing ISIS system-id, SPBM nick-name must also be changed'): set sys_id before the nickname is configured.\n\n" +
+		"**vIST.** `peer_ip_address`, `vist_vlan_id`, `peer_sys_id`, `virtual_bmac` and `lacp_smlt_sys_id` are the settings of the vIST. " +
+		"They belong to the switch, not to an area: configure them in the resource of one area. Both switches of a cluster need them, each with the address and system ID of the other one. " +
+		"Settings that are left out are not managed and keep the values of the switch. Create adopts a vIST that the switch already has, and changes the settings that the configuration has differently.\n\n" +
+		"The vIST VLAN must exist with an I-SID and an IP address in the subnet of the peer, and without member ports. Set `vist_vlan_id` from " +
+		"the `fe_vlan` resource, so that both can be created in one apply. The VLAN is not read at plan time. At apply time, before IS-IS is disabled for a new address or VLAN of the vIST, " +
+		"the provider reads the VLAN and its I-SID and stops with an error, without changing anything, when the VLAN does not exist, has no IP address, no I-SID or member ports, " +
+		"or when the peer address is the address of the VLAN or outside its subnets. The switch checks everything else.\n\n" +
+		"**A change of the vIST disables IS-IS for a moment**, because the switch does not accept it otherwise; only `lacp_smlt_sys_id` changes without that. " +
+		"IS-IS is disabled in every area that has it enabled, the vIST is removed and set again with all its settings, also when only one of them changes, and IS-IS is enabled again. " +
+		"Other settings that change in the same apply, such as sys_id, are changed in the same interruption. " +
+		"The switch leaves the fabric and comes back after some seconds. Change the two switches one after the other, with `depends_on`. " +
+		"Do not change the vIST on a switch that is only managed through the fabric: the provider would lose the connection while IS-IS is disabled and could not enable it again.\n\n" +
+		"When the switch refuses the new vIST or a setting of the same apply, or does not enable IS-IS with them in one of the areas, the provider sets the previous vIST again, and the previous values of the settings that the switch reported, and enables IS-IS in the areas that had it enabled. " +
+		"It cannot restore them when the switch refuses the previous values too. It always tries to enable IS-IS once more; when the switch refuses that as well, IS-IS stays disabled and the error names each area in which it is.\n\n" +
+		"Create the vIST after both switches have their final IS-IS system ID and SPBM nickname. On virtual Fabric Engine 9.3.1.0 and 9.4.0.0 a vIST " +
+		"stayed down after the nickname of one switch changed, until it was removed and configured again or IS-IS was restarted on the other switch.\n\n" +
+		"**Removing the vIST.** Removing this resource from the configuration leaves the vIST on the switch. `vist_vlan_id = 0` removes it: " +
+		"`peer_ip_address`, `peer_sys_id`, `virtual_bmac` and `lacp_smlt_sys_id` must then be left out or have their empty values (`0.0.0.0`, `0000.0000.0000`, `00:00:00:00:00:00`), and are removed too. " +
+		"The switch refuses to change the I-SID of the vIST VLAN or to delete it while the vIST uses it. So another vIST VLAN, or another I-SID or address of it, takes two applies: " +
+		"first `vist_vlan_id = 0`, then the new VLAN and the vIST settings."
 
 	areaType, ok := resp.Schema.Attributes["area_type"].(schema.StringAttribute)
 	if !ok {
@@ -115,10 +162,8 @@ func (r *isisGlobalSettingsResource) Schema(ctx context.Context, _ resource.Sche
 			if name == "sys_name" {
 				attribute.Validators = append(attribute.Validators, stringvalidator.LengthBetween(0, 255))
 			}
-			if name == "sys_admin_state" {
-				attribute.MarkdownDescription += " ON requires peer_sys_id and peer_ip_address in configuration or saved state. Configured peer changes are applied before enabling ISIS."
-			}
-			if attribute.Optional && attribute.Computed {
+			// virtual_bmac: see ModifyPlan.
+			if attribute.Optional && attribute.Computed && name != "virtual_bmac" {
 				attribute.PlanModifiers = append(attribute.PlanModifiers, stringplanmodifier.UseStateForUnknown())
 			}
 			resp.Schema.Attributes[name] = attribute
@@ -161,7 +206,7 @@ func (r *isisGlobalSettingsResource) ValidateConfig(ctx context.Context, req res
 		resp.Diagnostics.Append(req.Config.Get(ctx, &configured)...)
 		for name, value := range configured.Attributes() {
 			switch name {
-			case "area_type", "area_name", "area_vnode_nickname", "area_vnode_sys_id", "area_vnode_sys_name", "manual_area_address", "sys_admin_state", "sys_id", "peer_sys_id", "peer_ip_address", "vist_vlan_id":
+			case "area_type", "area_name", "area_vnode_nickname", "area_vnode_sys_id", "area_vnode_sys_name", "manual_area_address", "sys_admin_state", "sys_id", "peer_sys_id", "peer_ip_address", "vist_vlan_id", "virtual_bmac", "lacp_smlt_sys_id":
 				continue
 			}
 			if !value.IsNull() && !value.IsUnknown() {
@@ -183,85 +228,79 @@ func (r *isisGlobalSettingsResource) ValidateConfig(ctx context.Context, req res
 			resp.Diagnostics.AddAttributeError(path.Root(name), "Invalid ISIS system ID", "Use six hexadecimal bytes in xxxx.xxxx.xxxx format, for example 0011.2233.4455.")
 		}
 	}
-	if !data.PeerIpAddress.IsNull() && !data.PeerIpAddress.IsUnknown() {
-		var peer struct {
-			IpAddressType types.String `tfsdk:"ip_address_type"`
-			Address       types.String `tfsdk:"address"`
-		}
-		resp.Diagnostics.Append(data.PeerIpAddress.As(ctx, &peer, basetypes.ObjectAsOptions{})...)
-		if resp.Diagnostics.HasError() {
+	validateVist(data, &resp.Diagnostics)
+}
+
+// peerAddress returns the attributes of peer_ip_address.
+func peerAddress(object types.Object) (addressType, address types.String) {
+	addressType, _ = object.Attributes()["ip_address_type"].(types.String)
+	address, _ = object.Attributes()["address"].(types.String)
+	return addressType, address
+}
+
+func known(value attr.Value) bool { return !value.IsNull() && !value.IsUnknown() }
+
+// validateVist checks what needs no device: the formats, and that a
+// configuration without vIST has no other vIST settings.
+func validateVist(data isisGlobalSettingsResourceModel, diagnostics *diag.Diagnostics) {
+	removed := known(data.VistVlanId) && data.VistVlanId.ValueInt64() == 0
+	if known(data.PeerIpAddress) {
+		addressType, address := peerAddress(data.PeerIpAddress)
+		if addressType.IsNull() || address.IsNull() {
+			diagnostics.AddAttributeError(path.Root("peer_ip_address"), "Incomplete peer IP address", "Both ip_address_type and address are required.")
 			return
 		}
-		if peer.IpAddressType.IsNull() || peer.Address.IsNull() {
-			resp.Diagnostics.AddAttributeError(path.Root("peer_ip_address"), "Incomplete peer IP address", "Both ip_address_type and address are required.")
-			return
+		if !addressType.IsUnknown() && addressType.ValueString() != "IPv4" && addressType.ValueString() != "IPv6" {
+			diagnostics.AddAttributeError(path.Root("peer_ip_address").AtName("ip_address_type"), "Invalid peer address type", "Use IPv4 or IPv6.")
 		}
-		if !peer.IpAddressType.IsUnknown() && peer.IpAddressType.ValueString() != "IPv4" && peer.IpAddressType.ValueString() != "IPv6" {
-			resp.Diagnostics.AddAttributeError(path.Root("peer_ip_address").AtName("ip_address_type"), "Invalid peer address type", "Use IPv4 or IPv6.")
-		}
-		if !peer.Address.IsUnknown() {
-			address, err := netip.ParseAddr(peer.Address.ValueString())
-			if err != nil || address.Zone() != "" || (!peer.IpAddressType.IsUnknown() && ((peer.IpAddressType.ValueString() == "IPv4" && !address.Is4()) || (peer.IpAddressType.ValueString() == "IPv6" && !address.Is6()))) {
-				resp.Diagnostics.AddAttributeError(path.Root("peer_ip_address").AtName("address"), "Invalid peer IP address", "Provide a valid IP address matching ip_address_type, without a prefix length or zone.")
+		if !address.IsUnknown() {
+			parsed, err := netip.ParseAddr(address.ValueString())
+			switch {
+			case err != nil || parsed.Zone() != "" || (!addressType.IsUnknown() && ((addressType.ValueString() == "IPv4" && !parsed.Is4()) || (addressType.ValueString() == "IPv6" && !parsed.Is6()))):
+				diagnostics.AddAttributeError(path.Root("peer_ip_address").AtName("address"), "Invalid peer IP address", "Provide a valid IP address matching ip_address_type, without a prefix length or zone.")
+			case removed && !parsed.IsUnspecified():
+				diagnostics.AddAttributeError(path.Root("peer_ip_address").AtName("address"), "vIST setting without vIST", "vist_vlan_id = 0 removes the vIST: leave peer_ip_address out, or set its address to "+noAddress+".")
+			case known(data.VistVlanId) && !removed && parsed.IsUnspecified():
+				diagnostics.AddAttributeError(path.Root("peer_ip_address").AtName("address"), "Invalid peer IP address", "A vIST needs the IP address of the other switch: "+noAddress+" is only valid with vist_vlan_id = 0.")
 			}
+		}
+	}
+	if !removed {
+		return
+	}
+	for _, setting := range []struct {
+		name, empty string
+		value       types.String
+	}{{"peer_sys_id", noSysID, data.PeerSysId}, {"virtual_bmac", noMAC, data.VirtualBmac}, {"lacp_smlt_sys_id", noMAC, data.LacpSmltSysId}} {
+		if known(setting.value) && !strings.EqualFold(setting.value.ValueString(), setting.empty) {
+			diagnostics.AddAttributeError(path.Root(setting.name), "vIST setting without vIST", fmt.Sprintf("vist_vlan_id = 0 removes the vIST: leave %s out, or set it to %s.", setting.name, setting.empty))
 		}
 	}
 }
 
+// ModifyPlan checks the vIST settings against the state, plans the settings
+// that the configuration leaves to the switch, warns about changes that take
+// the switch off the fabric, and checks that the switch has a REMOTE area. It
+// does not read the vIST VLAN: that may be created in the same apply, and the
+// switch refuses a vIST that it cannot use.
 func (r *isisGlobalSettingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
 	}
-	var planned isisGlobalSettingsResourceModel
+	var planned, configured, saved isisGlobalSettingsResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	var configured isisGlobalSettingsResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &configured)...)
+	hasState := !req.State.Raw.IsNull()
+	if hasState {
+		resp.Diagnostics.Append(req.State.Get(ctx, &saved)...)
+	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	validateVlan := !configured.VistVlanId.IsNull()
-	if !req.State.Raw.IsNull() {
-		var saved isisGlobalSettingsResourceModel
-		resp.Diagnostics.Append(req.State.Get(ctx, &saved)...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		if !planned.SysId.IsUnknown() && !planned.SysId.Equal(saved.SysId) {
-			resp.Diagnostics.AddAttributeWarning(path.Root("sys_id"), isis.Warning, isis.WarningDetail)
-		}
-		if configured.PeerSysId.IsNull() {
-			configured.PeerSysId = saved.PeerSysId
-		}
-		if configured.PeerIpAddress.IsNull() {
-			configured.PeerIpAddress = saved.PeerIpAddress
-		}
-		if configured.VistVlanId.IsNull() {
-			configured.VistVlanId = saved.VistVlanId
-		}
+	if hasState && !planned.SysId.IsUnknown() && !planned.SysId.Equal(saved.SysId) {
+		resp.Diagnostics.AddAttributeWarning(path.Root("sys_id"), isis.Warning, isis.WarningDetail)
 	}
-	if !configured.PeerIpAddress.IsNull() && (configured.VistVlanId.IsNull() || (!configured.VistVlanId.IsUnknown() && (configured.VistVlanId.ValueInt64() < 0 || configured.VistVlanId.ValueInt64() > 4094))) {
-		resp.Diagnostics.AddAttributeError(path.Root("vist_vlan_id"), "Missing vIST VLAN", "peer_ip_address requires a vist_vlan_id from 1 to 4094 in configuration or state. The peer IP address and VLAN must be sent in the same PATCH.")
-	}
-	if planned.SysAdminState.ValueString() == "ON" {
-		if configured.PeerSysId.IsNull() {
-			resp.Diagnostics.AddAttributeError(path.Root("peer_sys_id"), "Missing vIST peer system ID", "sys_admin_state ON requires peer_sys_id in configuration or state.")
-		}
-		if configured.PeerIpAddress.IsNull() {
-			resp.Diagnostics.AddAttributeError(path.Root("peer_ip_address"), "Missing vIST peer IP address", "sys_admin_state ON requires peer_ip_address in configuration or state.")
-		}
-	}
-	if validateVlan && !resp.Diagnostics.HasError() {
-		if configured.VistVlanId.IsUnknown() {
-			configured.VistVlanId = planned.VistVlanId
-		}
-		if configured.PeerIpAddress.IsUnknown() {
-			configured.PeerIpAddress = planned.PeerIpAddress
-		}
-		r.validateVistVlan(ctx, configured, resp)
-	}
+	r.planVist(ctx, &planned, configured, saved, hasState, req, resp)
 	if resp.Diagnostics.HasError() || planned.AreaType.ValueString() != "REMOTE" || r.client == nil {
 		return
 	}
@@ -280,131 +319,158 @@ func (r *isisGlobalSettingsResource) ModifyPlan(ctx context.Context, req resourc
 	resp.Diagnostics.AddAttributeError(path.Root("area_type"), "Multi-area SPBM is not supported", "The device does not report a REMOTE area in its ISIS settings. Configure area_type = HOME on single-area SPBM devices.")
 }
 
-func (r *isisGlobalSettingsResource) validateVistVlan(ctx context.Context, data isisGlobalSettingsResourceModel, resp *resource.ModifyPlanResponse) {
-	if r.client == nil || data.VistVlanId.IsNull() || data.VistVlanId.IsUnknown() {
-		return
-	}
-	vlanID := data.VistVlanId.ValueInt64()
-	var vlan struct {
-		AddressList []struct {
-			Address struct {
-				Address    string `json:"address"`
-				MaskLength *int   `json:"maskLength"`
-			} `json:"address"`
-		} `json:"addressList"`
-		TaggedInterfaces   []json.RawMessage `json:"taggedInterfaces"`
-		UntaggedInterfaces []json.RawMessage `json:"untaggedInterfaces"`
-	}
-	if err := r.client.Do(ctx, http.MethodGet, "/v0/configuration/vlan/"+strconv.FormatInt(vlanID, 10), nil, &vlan); err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("vist_vlan_id"), "Error reading vIST VLAN", err.Error())
-		return
-	}
-	var isids struct {
-		Cvlan []struct {
-			Isid           int64  `json:"isid"`
-			PlatformVlanId *int64 `json:"platformVlanId"`
-		} `json:"cvlan"`
-	}
-	if err := r.client.Do(ctx, http.MethodGet, "/v0/configuration/spbm/l2/isid", nil, &isids); err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("vist_vlan_id"), "Error reading vIST CVLAN I-SID bindings", err.Error())
-		return
-	}
-	if len(vlan.TaggedInterfaces) != 0 || len(vlan.UntaggedInterfaces) != 0 {
-		resp.Diagnostics.AddAttributeError(path.Root("vist_vlan_id"), "Invalid vIST VLAN port members", "Virtual-IST VLAN cannot have any port members: tagged_interfaces and untagged_interfaces must be empty.")
-	}
-	bound := false
-	for _, entry := range isids.Cvlan {
-		if entry.PlatformVlanId != nil && *entry.PlatformVlanId == vlanID && entry.Isid > 0 {
-			bound = true
-			break
+func (r *isisGlobalSettingsResource) planVist(ctx context.Context, planned *isisGlobalSettingsResourceModel, configured, saved isisGlobalSettingsResourceModel, hasState bool, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	addressTypes := map[string]attr.Type{"ip_address_type": types.StringType, "address": types.StringType}
+	if known(configured.VistVlanId) && configured.VistVlanId.ValueInt64() == 0 {
+		// No vIST: the settings that are left out are removed with it.
+		if configured.PeerIpAddress.IsNull() {
+			planned.PeerIpAddress = types.ObjectValueMust(addressTypes, map[string]attr.Value{"ip_address_type": types.StringValue(noVist.AddressType), "address": types.StringValue(noAddress)})
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("peer_ip_address"), planned.PeerIpAddress)...)
 		}
-	}
-	if !bound {
-		resp.Diagnostics.AddAttributeError(path.Root("vist_vlan_id"), "Missing vIST CVLAN I-SID binding", fmt.Sprintf("The chosen vIST VLAN %d must appear in the cvlan section with a configured positive isid and a matching platformVlanId.", vlanID))
-	}
-	if len(vlan.AddressList) == 0 {
-		resp.Diagnostics.AddAttributeError(path.Root("vist_vlan_id"), "Missing vIST local IP interface", "IST local IP interface does not exist: the chosen VLAN must have an IP address in address_list.")
-		return
-	}
-	var peer netip.Addr
-	if !data.PeerIpAddress.IsNull() && !data.PeerIpAddress.IsUnknown() {
-		address, ok := data.PeerIpAddress.Attributes()["address"].(types.String)
-		if ok && !address.IsNull() && !address.IsUnknown() {
-			var err error
-			peer, err = netip.ParseAddr(address.ValueString())
-			if err != nil {
-				resp.Diagnostics.AddAttributeError(path.Root("peer_ip_address"), "Invalid peer IP address", err.Error())
-				return
+		for name, setting := range map[string]struct {
+			configured types.String
+			planned    *types.String
+			empty      string
+		}{
+			"peer_sys_id":      {configured.PeerSysId, &planned.PeerSysId, noSysID},
+			"virtual_bmac":     {configured.VirtualBmac, &planned.VirtualBmac, noMAC},
+			"lacp_smlt_sys_id": {configured.LacpSmltSysId, &planned.LacpSmltSysId, noMAC},
+		} {
+			if setting.configured.IsNull() {
+				*setting.planned = types.StringValue(setting.empty)
+				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(name), *setting.planned)...)
 			}
 		}
+	} else {
+		// The switch only accepts the address and the VLAN together. A
+		// setting that is left out has the value of the state.
+		vlan, address := configured.VistVlanId, configured.PeerIpAddress
+		if hasState && vlan.IsNull() {
+			vlan = saved.VistVlanId
+		}
+		if hasState && address.IsNull() {
+			address = saved.PeerIpAddress
+		}
+		_, text := peerAddress(address)
+		switch {
+		case !configured.PeerIpAddress.IsNull() && (vlan.IsNull() || (known(vlan) && vlan.ValueInt64() == 0 && known(text) && text.ValueString() != noAddress)):
+			resp.Diagnostics.AddAttributeError(path.Root("vist_vlan_id"), "Missing vIST VLAN", "peer_ip_address requires a vist_vlan_id from 1 to 4094 in configuration or state. The switch only accepts the peer IP address and the VLAN together.")
+		case hasState && known(configured.VistVlanId) && (address.IsNull() || (known(text) && text.ValueString() == noAddress)):
+			resp.Diagnostics.AddAttributeError(path.Root("peer_ip_address"), "Missing vIST peer IP address", "vist_vlan_id requires a peer_ip_address in configuration or state. The switch only accepts the peer IP address and the VLAN together.")
+		}
 	}
-	sameSubnet := false
-	localAddresses := make([]string, 0, len(vlan.AddressList))
-	for _, entry := range vlan.AddressList {
-		local, err := netip.ParseAddr(entry.Address.Address)
-		if err != nil || entry.Address.MaskLength == nil {
-			resp.Diagnostics.AddAttributeError(path.Root("vist_vlan_id"), "Invalid vIST VLAN address response", "Each VLAN address must contain a valid IP address and maskLength.")
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !hasState {
+		// Create changes the vIST when the switch has another one, which is
+		// not known here. No warning for a configuration without vIST: on a
+		// switch that has none, which is the usual case, nothing changes.
+		noVistConfigured := known(configured.VistVlanId) && configured.VistVlanId.ValueInt64() == 0
+		if !noVistConfigured && (!configured.PeerIpAddress.IsNull() || !configured.VistVlanId.IsNull() || !configured.PeerSysId.IsNull() || !configured.VirtualBmac.IsNull()) {
+			resp.Diagnostics.AddWarning(isis.Warning, isis.WarningDetail)
+		}
+		return
+	}
+	if !planned.PeerIpAddress.Equal(saved.PeerIpAddress) || !planned.VistVlanId.Equal(saved.VistVlanId) || !sameID(planned.PeerSysId, saved.PeerSysId) ||
+		(!planned.VirtualBmac.IsUnknown() && !sameID(planned.VirtualBmac, saved.VirtualBmac)) {
+		resp.Diagnostics.AddWarning(isis.Warning, isis.WarningDetail)
+	}
+	if !planned.VirtualBmac.IsUnknown() {
+		return
+	}
+	// virtual_bmac is not configured. A switch with an automatically assigned
+	// system ID chooses it when IS-IS starts with a vIST, which any change of
+	// this resource may cause: only a plan without changes keeps it.
+	var plan, state map[string]tftypes.Value
+	if err := resp.Plan.Raw.As(&plan); err != nil {
+		resp.Diagnostics.AddError("Error reading the plan", err.Error())
+		return
+	}
+	if err := req.State.Raw.As(&state); err != nil {
+		resp.Diagnostics.AddError("Error reading the state", err.Error())
+		return
+	}
+	for name, value := range plan {
+		if name != "virtual_bmac" && !value.Equal(state[name]) {
 			return
 		}
-		prefix := netip.PrefixFrom(local, *entry.Address.MaskLength)
-		if !prefix.IsValid() {
-			resp.Diagnostics.AddAttributeError(path.Root("vist_vlan_id"), "Invalid vIST VLAN address response", "The VLAN address maskLength is invalid for its address family.")
-			return
-		}
-		localAddresses = append(localAddresses, prefix.String())
-		if peer.IsValid() && peer == local {
-			resp.Diagnostics.AddAttributeError(path.Root("peer_ip_address").AtName("address"), "Invalid vIST peer IP address", "Peer IP and local IP cannot be the same.")
-			return
-		}
-		sameSubnet = sameSubnet || prefix.Contains(peer)
 	}
-	if peer.IsValid() && !sameSubnet {
-		resp.Diagnostics.AddAttributeError(path.Root("peer_ip_address").AtName("address"), "Invalid vIST peer subnet", fmt.Sprintf("Peer IP and IST VLAN must be in the same subnet. Peer IP: %s. IST VLAN %d local IP addresses: %s.", peer, vlanID, strings.Join(localAddresses, ", ")))
-	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("virtual_bmac"), saved.VirtualBmac)...)
+}
+
+// sameID reports whether two system IDs or MAC addresses are the same: the
+// switch reports them in lower case, whatever the configuration has.
+func sameID(a, b types.String) bool {
+	return a.Equal(b) || (known(a) && known(b) && strings.EqualFold(a.ValueString(), b.ValueString()))
 }
 
 func (r *isisGlobalSettingsResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	if !configure.Ready(r.client, &resp.Diagnostics) {
+	r.write(ctx, true, req.Plan, req.Config, &resp.State, &resp.Diagnostics)
+}
+
+func (r *isisGlobalSettingsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	r.write(ctx, false, req.Plan, req.Config, &resp.State, &resp.Diagnostics)
+}
+
+// wantedVist returns the vIST of the configuration: the settings that are
+// left out keep the values of the switch.
+func wantedVist(configured isisGlobalSettingsResourceModel, current vist) vist {
+	if known(configured.VistVlanId) && configured.VistVlanId.ValueInt64() == 0 {
+		return noVist
+	}
+	want := current
+	if known(configured.VistVlanId) {
+		want.VLAN = configured.VistVlanId.ValueInt64()
+	}
+	if known(configured.PeerIpAddress) {
+		addressType, address := peerAddress(configured.PeerIpAddress)
+		want.AddressType, want.Address = addressType.ValueString(), address.ValueString()
+	}
+	for target, value := range map[*string]types.String{&want.SysID: configured.PeerSysId, &want.VirtualBmac: configured.VirtualBmac, &want.LacpSmltSysID: configured.LacpSmltSysId} {
+		if known(value) { // as the switch reports them
+			*target = strings.ToLower(value.ValueString())
+		}
+	}
+	return want
+}
+
+// write applies the configured settings of the area and of the vIST, for
+// Create and Update, and saves what the switch has afterwards.
+func (r *isisGlobalSettingsResource) write(ctx context.Context, create bool, plan tfsdk.Plan, config tfsdk.Config, state *tfsdk.State, diagnostics *diag.Diagnostics) {
+	if !configure.Ready(r.client, diagnostics) {
 		return
 	}
-	wanted := spbmKnownValues(ctx, req.Plan, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
+	// From the first read to the last: the resource of the other area must
+	// not see or change IS-IS while it is disabled here.
+	defer isis.Lock(r.client)()
+	wanted := spbmKnownValues(ctx, plan, diagnostics)
+	if diagnostics.HasError() {
 		return
 	}
 	area, ok := wanted["area_type"].(string)
 	if !ok || (area != "HOME" && area != "REMOTE") {
-		resp.Diagnostics.AddError("Invalid ISIS settings identity", "area_type must be a known HOME or REMOTE value.")
+		diagnostics.AddError("Invalid ISIS settings identity", "area_type must be a known HOME or REMOTE value.")
 		return
 	}
 	var configured types.Object
-	resp.Diagnostics.Append(req.Config.Get(ctx, &configured)...)
-	if resp.Diagnostics.HasError() {
+	var configuredModel isisGlobalSettingsResourceModel
+	diagnostics.Append(config.Get(ctx, &configured)...)
+	diagnostics.Append(config.Get(ctx, &configuredModel)...)
+	if diagnostics.HasError() {
 		return
 	}
 	body := make(map[string]any)
-	peerBody := make(map[string]any)
 	for name, value := range configured.Attributes() {
 		if value.IsNull() || name == "area_type" {
 			continue
 		}
-		planned, found := wanted[name]
-		if !found {
-			resp.Diagnostics.AddAttributeError(path.Root(name), "Unknown ISIS setting", "All configured values must be known before applying.")
+		if value.IsUnknown() || (wanted[name] == nil && !slices.Contains(vistAttributes, name)) {
+			diagnostics.AddAttributeError(path.Root(name), "Unknown ISIS setting", "All configured values must be known before applying.")
 			return
 		}
-		switch name {
-		case "peer_sys_id":
-			peerBody["peerSysId"] = planned
-		case "vist_vlan_id", "peer_ip_address":
-			peerBody[spbmAttributeNames[name]] = planned
-		default:
-			body[spbmAttributeNames[name]] = planned
-		}
-	}
-	if peerBody["peerIpAddress"] != nil || peerBody["vistVlanId"] != nil {
-		if peer, ok := wanted["peer_ip_address"].(map[string]any); ok {
-			peerBody["peerIpAddress"] = map[string]any{"ipAddressType": peer["ip_address_type"], "address": peer["address"]}
-			peerBody["vistVlanId"] = wanted["vist_vlan_id"]
+		if !slices.Contains(vistAttributes, name) {
+			body[spbmAttributeNames[name]] = wanted[name]
 		}
 	}
 	areas, err := readSpbmAreas(ctx, r.client, isisPath)
@@ -413,7 +479,7 @@ func (r *isisGlobalSettingsResource) Create(ctx context.Context, req resource.Cr
 		current, err = selectSpbmArea(areas, area)
 	}
 	if err != nil {
-		resp.Diagnostics.AddError("Error reading current ISIS settings", err.Error())
+		diagnostics.AddError("Error reading current ISIS settings", err.Error())
 		return
 	}
 	for name, value := range body {
@@ -421,101 +487,117 @@ func (r *isisGlobalSettingsResource) Create(ctx context.Context, req resource.Cr
 			delete(body, name)
 		}
 	}
-	if len(peerBody) != 0 {
-		var peers []map[string]any
-		if err := r.client.Do(ctx, http.MethodGet, mlagPeersPath, nil, &peers); err != nil {
-			resp.Diagnostics.AddError("Error reading vIST peer before reset", err.Error())
-			return
-		}
-		var previous map[string]any
-		for _, peer := range peers {
-			if peer["peerId"] == "Default" {
-				if previous != nil {
-					resp.Diagnostics.AddError("Invalid MLAG peer response", "Multiple peers have peerId Default; VOSS supports only one peer.")
-					return
-				}
-				previous = peer
+	currentVist, hasPeer, err := readVist(ctx, r.client)
+	if err != nil {
+		diagnostics.AddError("Error reading vIST peer", err.Error())
+		return
+	}
+	if !hasPeer {
+		// Before anything changes. Without vIST settings, the settings of the
+		// area are applied and the vIST attributes stay null, as in Read.
+		for _, name := range vistAttributes {
+			if !configured.Attributes()[name].IsNull() {
+				diagnostics.AddAttributeError(path.Root(name), "The switch has no vIST settings",
+					"The switch does not report the MLAG peer \"Default\" at "+mlagPeersPath+", so "+name+" cannot be configured. Nothing was changed. Remove the vIST settings from the configuration.")
 			}
 		}
-		peerValues, _ := spbmTerraformValues(previous).(map[string]any)
-		values, _ := spbmTerraformValues(current).(map[string]any)
-		values["area_type"] = area
-		for _, name := range []string{"peer_sys_id", "peer_ip_address", "vist_vlan_id"} {
-			values[name] = peerValues[name]
-			if wanted[name] == nil {
-				wanted[name] = peerValues[name]
-			}
-		}
-		if peer, ok := wanted["peer_ip_address"].(map[string]any); ok {
-			peerBody["peerIpAddress"] = map[string]any{"ipAddressType": peer["ip_address_type"], "address": peer["address"]}
-			peerBody["vistVlanId"] = wanted["vist_vlan_id"]
-		}
-		body["sysAdminState"] = wanted["sys_admin_state"]
-		if body["sysAdminState"] == nil {
-			body["sysAdminState"] = current["sysAdminState"]
-		}
-		if err := r.client.Do(ctx, http.MethodPatch, isisPath+"/areas/"+area, map[string]any{"areaType": area, "sysAdminState": "OFF"}, nil); err != nil {
-			resp.Diagnostics.AddError("Error disabling ISIS before vIST reset", err.Error())
-			return
-		}
-		current["sysAdminState"], values["sys_admin_state"] = "OFF", "OFF"
-		spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		reset := map[string]any{"peerIpAddress": map[string]any{"ipAddressType": "IPv4", "address": "0.0.0.0"}, "vistVlanId": 0}
-		if err := r.client.Do(ctx, http.MethodPatch, mlagPeersPath+"/Default", reset, nil); err != nil {
-			resp.Diagnostics.AddError("Error resetting vIST peer", err.Error())
-			return
-		}
-		values["peer_ip_address"] = map[string]any{"ip_address_type": "IPv4", "address": "0.0.0.0"}
-		values["vist_vlan_id"] = 0
-		spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		if err := r.client.Do(ctx, http.MethodPatch, "/v0/configuration/mlag/peers/Default", peerBody, nil); err != nil {
-			resp.Diagnostics.AddError("Error configuring vIST peer", err.Error())
-			return
-		}
-		values["peer_sys_id"], values["peer_ip_address"] = wanted["peer_sys_id"], wanted["peer_ip_address"]
-		values["vist_vlan_id"] = wanted["vist_vlan_id"]
-		spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
-		if resp.Diagnostics.HasError() {
+		if diagnostics.HasError() {
 			return
 		}
 	}
-	if len(body) != 0 {
+	wantVist := wantedVist(configuredModel, currentVist)
+	areaPath := isisPath + "/areas/" + area
+	patchArea := func() error {
+		if len(body) == 0 {
+			return nil
+		}
 		body["areaType"] = area
-		if err := isis.Patch(ctx, r.client, isisPath+"/areas/"+area, body, current); err != nil {
-			resp.Diagnostics.AddError("Error creating ISIS settings", err.Error())
+		return isis.Patch(ctx, r.client, areaPath, body, current)
+	}
+	var writeErr error
+	switch {
+	case wantVist == currentVist:
+		writeErr = patchArea()
+	case wantVist.onlyLacpDiffers(currentVist): // the switch accepts this one while IS-IS is enabled
+		writeErr = r.client.Do(ctx, http.MethodPatch, mlagPeerPath, map[string]any{"lacpSmltSysId": wantVist.LacpSmltSysID}, nil)
+		if writeErr == nil {
+			writeErr = patchArea()
+		}
+	default:
+		if wantVist.VLAN != 0 && (wantVist.VLAN != currentVist.VLAN || wantVist.Address != currentVist.Address) {
+			// Before IS-IS is disabled: what the switch would refuse afterwards.
+			if summary, detail := checkVistVLAN(ctx, r.client, wantVist); summary != "" {
+				diagnostics.AddAttributeError(path.Root("vist_vlan_id"), summary, detail+" Nothing was changed.")
+				return
+			}
+		}
+		// One interruption of IS-IS for the vIST and the settings of the area.
+		body["areaType"] = area
+		change, undo := vistChange(r.client, currentVist, wantVist)
+		writeErr = isis.PatchWith(ctx, r.client, areaPath, body, current, change, undo)
+	}
+	if writeErr != nil {
+		if create {
+			// No state: the next apply adopts what the switch has.
+			diagnostics.AddError("Error creating ISIS settings", writeErr.Error())
 			return
 		}
-		for name, value := range body {
-			current[name] = value
-		}
-		values, _ := spbmTerraformValues(current).(map[string]any)
-		values["area_type"] = area
-		values["peer_sys_id"], values["peer_ip_address"] = wanted["peer_sys_id"], wanted["peer_ip_address"]
-		values["vist_vlan_id"] = wanted["vist_vlan_id"]
-		spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
-		if resp.Diagnostics.HasError() {
-			return
-		}
+		diagnostics.AddError("Error updating ISIS settings", writeErr.Error())
+	}
+	// Also after an error: the state must show what was changed.
+	if len(body) != 0 || wantVist != currentVist {
 		areas, err = readSpbmAreas(ctx, r.client, isisPath)
+		var refreshed map[string]any
 		if err == nil {
-			current, err = selectSpbmArea(areas, area)
+			refreshed, err = selectSpbmArea(areas, area)
 		}
-		if err != nil {
-			resp.Diagnostics.AddError("Error refreshing ISIS settings after mutation", err.Error())
+		var refreshedVist vist
+		if err == nil {
+			refreshedVist, hasPeer, err = readVist(ctx, r.client)
+		}
+		switch {
+		case err == nil:
+			current, currentVist = refreshed, refreshedVist
+		case writeErr != nil:
+			diagnostics.AddError("Error refreshing ISIS settings after mutation", err.Error())
 			return
+		default: // the state has what was sent
+			diagnostics.AddError("Error refreshing ISIS settings after mutation", err.Error())
+			for name, value := range body {
+				current[name] = value
+			}
+			currentVist = wantVist
 		}
 	}
 	values, _ := spbmTerraformValues(current).(map[string]any)
 	values["area_type"] = area
-	values["peer_sys_id"], values["peer_ip_address"] = wanted["peer_sys_id"], wanted["peer_ip_address"]
-	values["vist_vlan_id"] = wanted["vist_vlan_id"]
-	spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
+	if hasPeer {
+		for name, value := range currentVist.values() {
+			switch text, isText := value.(string); {
+			case writeErr != nil:
+			case configured.Attributes()[name].IsNull():
+				// A setting that is left out and planned keeps the planned value: the
+				// resource of the other area may have changed it in the same apply.
+				if planned, found := wanted[name]; found {
+					value = planned
+				}
+			case isText:
+				// The configured spelling, when it is the value of the switch.
+				if planned, found := wanted[name].(string); found && strings.EqualFold(planned, text) {
+					value = planned
+				}
+			}
+			values[name] = value
+		}
+	}
+	spbmSetState(ctx, state, values, diagnostics)
+	if writeErr == nil && known(configuredModel.VirtualBmac) && !strings.EqualFold(configuredModel.VirtualBmac.ValueString(), currentVist.VirtualBmac) {
+		// A configured address that the switch replaced. The state has the one
+		// of the switch, so that the next plan shows the difference.
+		diagnostics.AddAttributeError(path.Root("virtual_bmac"), "The switch uses another virtual BMAC", fmt.Sprintf(
+			"The switch replaced %s with %s. Switches with an automatically assigned IS-IS system ID choose the address themselves: "+
+				"remove virtual_bmac, or configure the system ID of the switch.", configuredModel.VirtualBmac.ValueString(), currentVist.VirtualBmac))
+	}
 }
 
 func (r *isisGlobalSettingsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -532,6 +614,8 @@ func (r *isisGlobalSettingsResource) Read(ctx context.Context, req resource.Read
 		return
 	}
 	area := data.AreaType.ValueString()
+	// Not while another resource has IS-IS disabled for a change.
+	defer isis.Lock(r.client)()
 	areas, err := readSpbmAreas(ctx, r.client, isisPath)
 	var current map[string]any
 	if err == nil {
@@ -545,199 +629,24 @@ func (r *isisGlobalSettingsResource) Read(ctx context.Context, req resource.Read
 		resp.Diagnostics.AddError("Error reading ISIS settings", err.Error())
 		return
 	}
-	var peers []any
-	if err := r.client.Do(ctx, http.MethodGet, mlagPeersPath, nil, &peers); err != nil {
+	peer, found, err := readVist(ctx, r.client)
+	if err != nil {
 		resp.Diagnostics.AddError("Error reading vIST peer", err.Error())
 		return
 	}
-	var defaultPeer map[string]any
-	for _, value := range peers {
-		peer, ok := value.(map[string]any)
-		if !ok {
-			resp.Diagnostics.AddError("Invalid MLAG peer response", "Expected MLAG peer objects.")
-			return
-		}
-		if peer["peerId"] == "Default" {
-			if defaultPeer != nil {
-				resp.Diagnostics.AddError("Invalid MLAG peer response", "Multiple peers have peerId Default; VOSS supports only one peer.")
-				return
-			}
-			defaultPeer = peer
-		}
-	}
-	peerValues, _ := spbmTerraformValues(defaultPeer).(map[string]any)
 	values, _ := spbmTerraformValues(current).(map[string]any)
 	values["area_type"] = area
-	values["peer_sys_id"], values["peer_ip_address"] = peerValues["peer_sys_id"], peerValues["peer_ip_address"]
-	values["vist_vlan_id"] = peerValues["vist_vlan_id"]
-	spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
-}
-
-func (r *isisGlobalSettingsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	if !configure.Ready(r.client, &resp.Diagnostics) {
-		return
-	}
-	wanted := spbmKnownValues(ctx, req.Plan, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	area, ok := wanted["area_type"].(string)
-	if !ok || (area != "HOME" && area != "REMOTE") {
-		resp.Diagnostics.AddError("Invalid ISIS settings identity", "area_type must be a known HOME or REMOTE value.")
-		return
-	}
-	var configured types.Object
-	resp.Diagnostics.Append(req.Config.Get(ctx, &configured)...)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	body := make(map[string]any)
-	peerBody := make(map[string]any)
-	saved := spbmKnownValues(ctx, req.State, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	for _, name := range []string{"peer_ip_address", "vist_vlan_id"} {
-		if _, found := wanted[name]; !found && configured.Attributes()[name].IsNull() {
-			wanted[name] = saved[name]
+	if found {
+		for name, value := range peer.values() {
+			values[name] = value
 		}
-	}
-	for name, value := range configured.Attributes() {
-		if value.IsNull() || name == "area_type" {
-			continue
-		}
-		planned, found := wanted[name]
-		if !found {
-			resp.Diagnostics.AddAttributeError(path.Root(name), "Unknown ISIS setting", "All configured values must be known before applying.")
-			return
-		}
-		switch name {
-		case "peer_sys_id":
-			if !spbmValuesEqual(planned, saved[name]) {
-				peerBody["peerSysId"] = planned
-			}
-		case "vist_vlan_id", "peer_ip_address":
-			if !spbmValuesEqual(planned, saved[name]) {
-				peerBody[spbmAttributeNames[name]] = planned
-			}
-		default:
-			body[spbmAttributeNames[name]] = planned
-		}
-	}
-	if peerBody["peerIpAddress"] != nil || peerBody["vistVlanId"] != nil {
-		if peer, ok := wanted["peer_ip_address"].(map[string]any); ok {
-			peerBody["peerIpAddress"] = map[string]any{"ipAddressType": peer["ip_address_type"], "address": peer["address"]}
-			peerBody["vistVlanId"] = wanted["vist_vlan_id"]
-		}
-	}
-	areas, err := readSpbmAreas(ctx, r.client, isisPath)
-	var current map[string]any
-	if err == nil {
-		current, err = selectSpbmArea(areas, area)
-	}
-	if err != nil {
-		resp.Diagnostics.AddError("Error reading current ISIS settings", err.Error())
-		return
-	}
-	for name, value := range body {
-		if spbmValuesEqual(value, current[name]) {
-			delete(body, name)
-		}
-	}
-	if len(peerBody) != 0 {
-		var peers []map[string]any
-		if err := r.client.Do(ctx, http.MethodGet, mlagPeersPath, nil, &peers); err != nil {
-			resp.Diagnostics.AddError("Error reading vIST peer before reset", err.Error())
-			return
-		}
-		var previous map[string]any
-		for _, peer := range peers {
-			if peer["peerId"] == "Default" {
-				if previous != nil {
-					resp.Diagnostics.AddError("Invalid MLAG peer response", "Multiple peers have peerId Default; VOSS supports only one peer.")
-					return
-				}
-				previous = peer
+		// The spelling of the state, when it is the value of the switch.
+		for name, saved := range map[string]types.String{"peer_sys_id": data.PeerSysId, "virtual_bmac": data.VirtualBmac, "lacp_smlt_sys_id": data.LacpSmltSysId} {
+			if reported, _ := values[name].(string); known(saved) && strings.EqualFold(saved.ValueString(), reported) {
+				values[name] = saved.ValueString()
 			}
 		}
-		peerValues, _ := spbmTerraformValues(previous).(map[string]any)
-		values, _ := spbmTerraformValues(current).(map[string]any)
-		values["area_type"] = area
-		for _, name := range []string{"peer_sys_id", "peer_ip_address", "vist_vlan_id"} {
-			values[name] = peerValues[name]
-			if wanted[name] == nil {
-				wanted[name] = peerValues[name]
-			}
-		}
-		if peer, ok := wanted["peer_ip_address"].(map[string]any); ok {
-			peerBody["peerIpAddress"] = map[string]any{"ipAddressType": peer["ip_address_type"], "address": peer["address"]}
-			peerBody["vistVlanId"] = wanted["vist_vlan_id"]
-		}
-		body["sysAdminState"] = wanted["sys_admin_state"]
-		if body["sysAdminState"] == nil {
-			body["sysAdminState"] = current["sysAdminState"]
-		}
-		if err := r.client.Do(ctx, http.MethodPatch, isisPath+"/areas/"+area, map[string]any{"areaType": area, "sysAdminState": "OFF"}, nil); err != nil {
-			resp.Diagnostics.AddError("Error disabling ISIS before vIST reset", err.Error())
-			return
-		}
-		current["sysAdminState"], values["sys_admin_state"] = "OFF", "OFF"
-		spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		reset := map[string]any{"peerIpAddress": map[string]any{"ipAddressType": "IPv4", "address": "0.0.0.0"}, "vistVlanId": 0}
-		if err := r.client.Do(ctx, http.MethodPatch, mlagPeersPath+"/Default", reset, nil); err != nil {
-			resp.Diagnostics.AddError("Error resetting vIST peer", err.Error())
-			return
-		}
-		values["peer_ip_address"] = map[string]any{"ip_address_type": "IPv4", "address": "0.0.0.0"}
-		values["vist_vlan_id"] = 0
-		spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		if err := r.client.Do(ctx, http.MethodPatch, "/v0/configuration/mlag/peers/Default", peerBody, nil); err != nil {
-			resp.Diagnostics.AddError("Error configuring vIST peer", err.Error())
-			return
-		}
-		values["peer_sys_id"], values["peer_ip_address"] = wanted["peer_sys_id"], wanted["peer_ip_address"]
-		values["vist_vlan_id"] = wanted["vist_vlan_id"]
-		spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
-		if resp.Diagnostics.HasError() {
-			return
-		}
 	}
-	if len(body) != 0 {
-		body["areaType"] = area
-		if err := isis.Patch(ctx, r.client, isisPath+"/areas/"+area, body, current); err != nil {
-			resp.Diagnostics.AddError("Error updating ISIS settings", err.Error())
-			return
-		}
-		for name, value := range body {
-			current[name] = value
-		}
-		values, _ := spbmTerraformValues(current).(map[string]any)
-		values["area_type"] = area
-		values["peer_sys_id"], values["peer_ip_address"] = wanted["peer_sys_id"], wanted["peer_ip_address"]
-		values["vist_vlan_id"] = wanted["vist_vlan_id"]
-		spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		areas, err = readSpbmAreas(ctx, r.client, isisPath)
-		if err == nil {
-			current, err = selectSpbmArea(areas, area)
-		}
-		if err != nil {
-			resp.Diagnostics.AddError("Error refreshing ISIS settings after mutation", err.Error())
-			return
-		}
-	}
-	values, _ := spbmTerraformValues(current).(map[string]any)
-	values["area_type"] = area
-	values["peer_sys_id"], values["peer_ip_address"] = wanted["peer_sys_id"], wanted["peer_ip_address"]
-	values["vist_vlan_id"] = wanted["vist_vlan_id"]
 	spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
 }
 

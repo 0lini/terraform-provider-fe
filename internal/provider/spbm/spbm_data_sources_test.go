@@ -251,7 +251,7 @@ func TestIsisDataSourcePeerRead(t *testing.T) {
 		wantError  bool
 		wantNull   bool
 	}{
-		{name: "Default IPv4", status: http.StatusOK, body: `[{"peerId":"Other","peerSysId":"ffff.ffff.ffff"},{"peerId":"Default","peerSysId":"0011.2233.4466","vistVlanId":4000,"peerIpAddress":{"ipAddressType":"IPv4","address":"10.0.0.2"}}]`},
+		{name: "Default IPv4", status: http.StatusOK, body: `[{"peerId":"Other","peerSysId":"ffff.ffff.ffff"},{"peerId":"Default","peerSysId":"0011.2233.4466","vistVlanId":4000,"virtualBmac":"02:00:00:00:00:01","peerIpAddress":{"ipAddressType":"IPv4","address":"10.0.0.2"}}]`},
 		{name: "absent", status: http.StatusOK, body: `[]`, wantNull: true},
 		{name: "other peer ignored", status: http.StatusOK, body: `[{"peerId":"Other"}]`, wantNull: true},
 		{name: "malformed peer", status: http.StatusOK, body: `[null]`, wantError: true},
@@ -305,6 +305,13 @@ func TestIsisDataSourcePeerRead(t *testing.T) {
 				}
 			} else if systemID.ValueString() != "0011.2233.4466" || address.Attributes()["address"] != types.StringValue("10.0.0.2") || vlan.ValueInt64() != 4000 {
 				t.Fatalf("unexpected discovered peer values: %v %v", systemID, address)
+			}
+			// The settings that the switch does not report have their empty values.
+			var bmac, lacp types.String
+			response.State.GetAttribute(ctx, path.Root("virtual_bmac"), &bmac)
+			response.State.GetAttribute(ctx, path.Root("lacp_smlt_sys_id"), &lacp)
+			if test.wantNull != bmac.IsNull() || test.wantNull != lacp.IsNull() || (!test.wantNull && (bmac.ValueString() != "02:00:00:00:00:01" || lacp.ValueString() != noMAC)) {
+				t.Fatalf("unexpected virtual_bmac %v and lacp_smlt_sys_id %v", bmac, lacp)
 			}
 		})
 	}

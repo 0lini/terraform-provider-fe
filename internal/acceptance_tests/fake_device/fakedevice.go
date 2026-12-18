@@ -96,6 +96,12 @@ type Device struct {
 	portVLANs     map[string][]int64
 	portGlobal    map[string]any
 	linkFlap      map[string]any
+	mlagPeer      map[string]any
+	manualSysID   bool
+	isisAreas     map[string]string         // administrative state by area
+	isisSettings  map[string]map[string]any // the other settings by area
+	sysID         string
+	cvlans        map[int64]map[string]any // I-SID bindings by VLAN
 	faults        []fault
 	version       string
 }
@@ -103,6 +109,7 @@ type Device struct {
 type fault struct {
 	method, path string
 	status       int
+	skip         int // requests that succeed first
 	remaining    int
 }
 
@@ -126,6 +133,11 @@ func New(t testing.TB) *Device {
 		portVLANs:     map[string][]int64{},
 		portGlobal:    PortGlobalDefaults(),
 		linkFlap:      LinkFlapDefaults(),
+		mlagPeer:      MlagPeerDefaults(),
+		isisAreas:     map[string]string{"HOME": "ON", "REMOTE": "OFF"},
+		isisSettings:  map[string]map[string]any{"HOME": {}, "REMOTE": {}},
+		sysID:         SysID,
+		cvlans:        map[int64]map[string]any{},
 	}
 	for port := 1; port <= 48; port++ {
 		d.ports["1:"+strconv.Itoa(port)] = AutosensePortDefaults()
@@ -262,6 +274,13 @@ func (d *Device) FailNext(method, path string, status, times int) {
 	d.faults = append(d.faults, fault{method: method, path: path, status: status, remaining: times})
 }
 
+// FailAfter is FailNext for the requests after the next skip ones.
+func (d *Device) FailAfter(method, path string, status, skip, times int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.faults = append(d.faults, fault{method: method, path: path, status: status, skip: skip, remaining: times})
+}
+
 // LAG returns a copy of one LAG, as an out-of-band reader would see it.
 func (d *Device) LAG(id string) (LAG, bool) {
 	d.mu.Lock()
@@ -373,6 +392,10 @@ func (d *Device) takeFault(method, path string) int {
 	for i := range d.faults {
 		f := &d.faults[i]
 		if f.remaining > 0 && f.method == method && f.path == path {
+			if f.skip > 0 {
+				f.skip--
+				continue
+			}
 			f.remaining--
 			return f.status
 		}
@@ -467,6 +490,7 @@ func (d *Device) route(w http.ResponseWriter, method, path string, body []byte) 
 	case path == "/v0/state/autosense/ports" && method == http.MethodGet:
 		d.listAutosensePortStates(w)
 	case d.routeEthernet(w, method, path, body): // served there
+	case d.routeMLAG(w, method, path, body): // served there
 	default:
 		writeError(w, http.StatusNotFound, path, "no such endpoint")
 	}

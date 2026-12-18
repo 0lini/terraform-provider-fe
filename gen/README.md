@@ -86,6 +86,16 @@ In that copy, resolve local references and flatten only the compositions require
 
 Validate the YAML, then rerun `tfplugin-openapi` with the modified file as its final argument. Retain the modified input here so regeneration remains auditable.
 
+#### MLAG peer (vIST)
+
+`mlag_generator_config.yml` needs these edits in the modified input:
+
+- Flatten `MlagPeerState`. An `allOf` with only `MacAddressNonObject` is a string.
+- Replace `MlagPeerBasicIpAddress` and `GeneralIpAddress`, an `anyOf` of IPv4 and IPv6 addresses, with one object with the required strings `ipAddressType` (enum `IPv4`, `IPv6`) and `address`.
+- Replace the list `MlagPeerStateList` with its item: Fabric Engine has exactly one peer, `Default`.
+
+The settings of the peer have no generated schema: `fe_isis_global_settings` declares them by hand.
+
 ## 4. Generate Framework Schemas and Models
 
 `tfplugin-framework` reads the exact JSON file produced and reviewed above and generates files which contain schemas for the objects defined in the generator config:

@@ -2,6 +2,7 @@
 
 FEATURES:
 
+* **New Data Source:** `fe_mlag_peer_state`
 * **New Resource:** `fe_isis_global_settings`
 * **New Resource:** `fe_spbm_instance`
 * **New Data Source:** `fe_isis_global_settings`
@@ -39,8 +40,16 @@ FEATURES:
 * **New Data Source:** `fe_vlan_state`
 * **New Data Source:** `fe_vlans_state`
 
+ENHANCEMENTS:
+
+* `fe_isis_global_settings`: new settings `virtual_bmac` and `lacp_smlt_sys_id`, in the resource and the data source, so that the resource manages the whole virtual IST (vIST). A switch with a configured `sys_id` does not enable IS-IS with a vIST that has no virtual BMAC. `vist_vlan_id = 0` removes the vIST. System IDs and MAC addresses in upper case are the same values as those that the switch reports in lower case.
+
 BUG FIXES:
 
+* `fe_isis_global_settings`: a change of the vIST that the switch refuses no longer leaves the vIST removed or IS-IS disabled. The previous vIST is restored and IS-IS is enabled again, also when the switch does not enable IS-IS with the new vIST. A vIST and settings such as `sys_id` that change in one apply disable IS-IS once.
+* `fe_isis_global_settings`: `sys_admin_state = "ON"` no longer requires `peer_sys_id` and `peer_ip_address`. A switch without vIST runs IS-IS.
+* `fe_isis_global_settings`: the vIST VLAN is no longer checked at plan time, so the VLAN and the vIST can be created in one apply. It is checked during the apply, before IS-IS is disabled: a VLAN that does not exist, has no IP address, no I-SID or member ports, or a peer address outside its subnets, stops the apply without changing anything.
+* `fe_isis_global_settings` and `fe_spbm_instance`: resources of one switch that change in the same apply, such as those of the HOME and the REMOTE area, no longer interfere while IS-IS is disabled for one of them. When the switch does not enable IS-IS in one area, the other areas are still enabled, and the error names each area in which IS-IS stays disabled.
 * `fe_isis_global_settings` and `fe_spbm_instance`: settings that the switch only accepts while IS-IS is disabled, such as `sys_id` and `node_nickname`, no longer fail while IS-IS is enabled. IS-IS is disabled for the change and enabled again.
 
 NOTES:

@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"terraform-provider-fe/internal/provider/client"
 	"terraform-provider-fe/internal/provider/configure"
+	"terraform-provider-fe/internal/provider/isis"
 	genIsisDataSource "terraform-provider-fe/internal/provider/spbm/generated/datasource_isis_global_settings"
 	genDataSource "terraform-provider-fe/internal/provider/spbm/generated/datasource_spbm_global_settings"
 	genInstanceDataSource "terraform-provider-fe/internal/provider/spbm/generated/datasource_spbm_instance"
@@ -76,8 +77,6 @@ var spbmAttributeNames = map[string]string{
 	"backbone_enabled": "backboneEnabled", "ip_source_address": "ipSourceAddress",
 	"ip_tunnel_overlay_enabled": "ipTunnelOverlayEnabled", "ip_tunnel_source_address": "ipTunnelSourceAddress", "ip_tunnel_vrf": "ipTunnelVrf",
 	"manual_area_address": "manualAreaAddress", "sys_admin_state": "sysAdminState", "sys_id": "sysId", "sys_name": "sysName",
-	"peer_sys_id": "peerSysId", "peer_ip_address": "peerIpAddress", "ip_address_type": "ipAddressType", "address": "address",
-	"vist_vlan_id":                   "vistVlanId",
 	"sys_level_set_overload_enabled": "sysLevelSetOverloadEnabled", "sys_level_set_overload_threshold": "sysLevelSetOverloadThreshold",
 	"id": "id", "node_nickname": "nodeNickname", "ip_shortcut_enabled": "ipShortcutEnabled", "ipv6shortcut_enabled": "ipv6ShortcutEnabled",
 	"lsdb_trap_enabled": "lsdbTrapEnabled", "multicast_enabled": "multicastEnabled", "multicast_fwd_cache_timeout": "multicastFwdCacheTimeout",
@@ -110,18 +109,24 @@ func (d *spbmInstanceDataSource) Schema(ctx context.Context, _ datasource.Schema
 
 func (d *isisGlobalSettingsDataSource) Schema(ctx context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = genIsisDataSource.IsisGlobalSettingsDataSourceSchema(ctx)
-	resp.Schema.MarkdownDescription = "Reads ISIS global settings for all supported areas, including each area's nested SPBM instance settings, and device-wide vIST settings from MLAG peerId Default. VOSS supports only one MLAG peer."
+	resp.Schema.MarkdownDescription = "Reads ISIS global settings for all supported areas, including each area's nested SPBM instance settings, and the settings of the virtual IST (vIST) of the switch, from MLAG peer Default, the only peer Fabric Engine supports. Without a vIST, `vist_vlan_id` is 0."
 	resp.Schema.Attributes["peer_sys_id"] = datasourceschema.StringAttribute{
-		Computed: true, MarkdownDescription: "Device-wide SPBM SMLT partner system ID from /v0/configuration/mlag/peers for peerId Default, the only peer supported on VOSS.",
+		Computed: true, MarkdownDescription: "IS-IS system ID of the other switch of the cluster. `0000.0000.0000` when there is none.",
 	}
 	resp.Schema.Attributes["vist_vlan_id"] = datasourceschema.Int64Attribute{
-		Computed: true, MarkdownDescription: "VLAN identifier of virtual inter-switch trunk - Fabric Engine (VOSS) only. Required when setting a peer IP address. Read from peerId Default, the only peer supported on VOSS.",
+		Computed: true, MarkdownDescription: "ID of the vIST VLAN. 0 without a vIST.",
+	}
+	resp.Schema.Attributes["virtual_bmac"] = datasourceschema.StringAttribute{
+		Computed: true, MarkdownDescription: "Virtual backbone MAC address of the cluster. `00:00:00:00:00:00` when there is none.",
+	}
+	resp.Schema.Attributes["lacp_smlt_sys_id"] = datasourceschema.StringAttribute{
+		Computed: true, MarkdownDescription: "System ID for LACP on SMLTs. `00:00:00:00:00:00` when there is none.",
 	}
 	resp.Schema.Attributes["peer_ip_address"] = datasourceschema.SingleNestedAttribute{
-		Computed: true, MarkdownDescription: "Device-wide vIST partner address from /v0/configuration/mlag/peers for peerId Default, the only peer supported on VOSS.",
+		Computed: true, MarkdownDescription: "IP address of the other switch of the cluster in the vIST VLAN.",
 		Attributes: map[string]datasourceschema.Attribute{
 			"ip_address_type": datasourceschema.StringAttribute{Computed: true, MarkdownDescription: "Address family returned as API ipAddressType."},
-			"address":         datasourceschema.StringAttribute{Computed: true, MarkdownDescription: "Peer IP address returned by the device."},
+			"address":         datasourceschema.StringAttribute{Computed: true, MarkdownDescription: "Peer IP address returned by the device. `0.0.0.0` without a vIST."},
 		},
 	}
 }
@@ -159,32 +164,22 @@ func (d *isisGlobalSettingsDataSource) Read(ctx context.Context, _ datasource.Re
 	if !configure.Ready(d.client, &resp.Diagnostics) {
 		return
 	}
+	// Not while a resource has IS-IS disabled for a change.
+	defer isis.Lock(d.client)()
 	areas, err := readSpbmAreas(ctx, d.client, isisPath)
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading fe_isis_global_settings", err.Error())
 		return
 	}
-	var peers []any
-	if err := d.client.Do(ctx, http.MethodGet, mlagPeersPath, nil, &peers); err != nil {
+	peer, found, err := readVist(ctx, d.client)
+	if err != nil {
 		resp.Diagnostics.AddError("Error reading vIST peer", err.Error())
 		return
 	}
-	var defaultPeer map[string]any
-	for _, value := range peers {
-		peer, ok := value.(map[string]any)
-		if !ok {
-			resp.Diagnostics.AddError("Invalid MLAG peer response", "Expected MLAG peer objects.")
-			return
-		}
-		if peer["peerId"] == "Default" {
-			if defaultPeer != nil {
-				resp.Diagnostics.AddError("Invalid MLAG peer response", "Multiple peers have peerId Default; VOSS supports only one peer.")
-				return
-			}
-			defaultPeer = peer
-		}
+	values := map[string]any{}
+	if found {
+		values = peer.values()
 	}
-	values, _ := spbmTerraformValues(defaultPeer).(map[string]any)
 	values["isis_global_settings"] = spbmTerraformValues(areas)
 	spbmSetState(ctx, &resp.State, values, &resp.Diagnostics)
 }

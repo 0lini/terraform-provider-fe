@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"terraform-provider-fe/internal/provider/client"
 )
@@ -26,7 +27,15 @@ type device struct {
 	sysID     string
 	refuseOn  int // number of requests to enable IS-IS that fail
 	refuseIDs []string
-	requests  []string
+	// refuseArea is the number of requests to enable IS-IS that fail, by area.
+	refuseArea map[string]int
+	// refuseOffAt is the number of the request to disable IS-IS that fails, by area.
+	refuseOffAt map[string]int
+	offs        map[string]int
+	// refuseSysID is the number of requests to change the system ID that fail
+	// although IS-IS is disabled.
+	refuseSysID int
+	requests    []string
 }
 
 func (d *device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -66,9 +75,28 @@ func (d *device) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+			if d.refuseSysID > 0 {
+				d.refuseSysID--
+				fail("refused")
+				return
+			}
 			d.sysID = id
 		}
 		if state, found := settings["sysAdminState"]; found {
+			if state == "ON" && d.refuseArea[name] > 0 {
+				d.refuseArea[name]--
+				fail("refused in " + name)
+				return
+			}
+			if state == "OFF" {
+				if d.offs == nil {
+					d.offs = map[string]int{}
+				}
+				if d.offs[name]++; d.offs[name] == d.refuseOffAt[name] {
+					fail("not disabled")
+					return
+				}
+			}
 			if state == "ON" && (d.refuseOn > 0 || slices.Contains(d.refuseIDs, d.sysID)) {
 				d.refuseOn--
 				fail("refused")
@@ -153,6 +181,84 @@ func TestPatch(t *testing.T) {
 	}
 }
 
+// TestPatchWith covers a change that is known to need IS-IS disabled, together
+// with a PATCH: IS-IS is disabled once for both.
+func TestPatchWith(t *testing.T) {
+	previous := map[string]any{"sysId": "0cbb.4cb8.0084"}
+	failed := errors.New("failed")
+	for name, tc := range map[string]struct {
+		device    device
+		body      map[string]any
+		previous  map[string]any
+		firstErr  error
+		undoErr   error
+		requests  []string
+		sysID     string
+		state     string
+		err       string
+		wantUndos int
+	}{
+		"one interruption": {
+			device: device{state: map[string]string{"HOME": "ON", "REMOTE": "OFF"}}, body: map[string]any{"areaType": "HOME", "sysId": wanted}, previous: previous,
+			requests: []string{off, "first", newID, on}, sysID: wanted, state: "ON",
+		},
+		"no settings": {
+			device: device{state: map[string]string{"HOME": "ON"}}, body: map[string]any{"areaType": "HOME"}, requests: []string{off, "first", on}, sysID: "0cbb.4cb8.0084", state: "ON",
+		},
+		"IS-IS disabled": {
+			device: device{state: map[string]string{"HOME": "OFF"}}, body: map[string]any{"areaType": "HOME", "sysId": wanted}, requests: []string{"first", newID}, sysID: wanted, state: "OFF",
+		},
+		"state in the request is applied last": {
+			device: device{state: map[string]string{"HOME": "ON"}}, body: map[string]any{"areaType": "HOME", "sysAdminState": "OFF"},
+			requests: []string{off, "first", on, off}, sysID: "0cbb.4cb8.0084", state: "OFF",
+		},
+		"first fails: no PATCH, no undo": {
+			device: device{state: map[string]string{"HOME": "ON"}}, body: map[string]any{"areaType": "HOME", "sysId": wanted}, previous: previous, firstErr: failed,
+			requests: []string{off, "first", on}, sysID: "0cbb.4cb8.0084", state: "ON", err: "failed",
+		},
+		"refused PATCH: first is undone": {
+			device: device{state: map[string]string{"HOME": "ON"}, refuseSysID: 1}, body: map[string]any{"areaType": "HOME", "sysId": wanted}, previous: previous,
+			requests: []string{off, "first", newID, "undo", on}, sysID: "0cbb.4cb8.0084", state: "ON", err: "The previous settings were restored", wantUndos: 1,
+		},
+		"refused PATCH, undo fails": {
+			device: device{state: map[string]string{"HOME": "ON"}, refuseSysID: 1}, body: map[string]any{"areaType": "HOME", "sysId": wanted}, previous: previous, undoErr: failed,
+			requests: []string{off, "first", newID, "undo", on}, sysID: "0cbb.4cb8.0084", state: "ON", err: "the previous settings could not be restored: failed", wantUndos: 1,
+		},
+		"IS-IS does not start: both are undone, in reverse order": {
+			device: device{state: map[string]string{"HOME": "ON"}, refuseIDs: []string{wanted}}, body: map[string]any{"areaType": "HOME", "sysId": wanted}, previous: previous,
+			requests: []string{off, "first", newID, on, oldID, "undo", on}, sysID: "0cbb.4cb8.0084", state: "ON", err: "previous settings were restored", wantUndos: 1,
+		},
+		"IS-IS does not start, setting without previous value": {
+			device: device{state: map[string]string{"HOME": "ON"}, refuseOn: 1}, body: map[string]any{"areaType": "HOME", "sysId": wanted},
+			requests: []string{off, "first", newID, on, "undo", on}, sysID: wanted, state: "ON", err: "previous settings were restored", wantUndos: 1,
+		},
+		"IS-IS does not start at all": {
+			device: device{state: map[string]string{"HOME": "ON"}, refuseOn: 2}, body: map[string]any{"areaType": "HOME"},
+			requests: []string{off, "first", on, "undo", on}, sysID: "0cbb.4cb8.0084", state: "OFF", err: "IS-IS IS STILL DISABLED", wantUndos: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := tc.device
+			d.sysID = "0cbb.4cb8.0084"
+			undos := 0
+			err := PatchWith(context.Background(), start(t, &d), home, tc.body, tc.previous, func(context.Context) error {
+				d.requests = append(d.requests, "first")
+				return tc.firstErr
+			}, func(context.Context) error {
+				d.requests = append(d.requests, "undo")
+				undos++
+				return tc.undoErr
+			})
+			if (err == nil) != (tc.err == "") || (err != nil && !strings.Contains(err.Error(), tc.err)) {
+				t.Errorf("error %v, want %q", err, tc.err)
+			}
+			if !reflect.DeepEqual(d.requests, tc.requests) || d.sysID != tc.sysID || d.state["HOME"] != tc.state || undos != tc.wantUndos {
+				t.Errorf("requests %q, system ID %s, IS-IS %s, %d undos\nwant     %q, %s, %s, %d", d.requests, d.sysID, d.state["HOME"], undos, tc.requests, tc.sysID, tc.state, tc.wantUndos)
+			}
+		})
+	}
+}
+
 func TestWhileDisabled(t *testing.T) {
 	failed := errors.New("failed")
 	// Both areas enabled; the change fails: both are enabled again, without undo.
@@ -179,4 +285,126 @@ func TestWhileDisabled(t *testing.T) {
 	if RuntimeChangeRefused(failed) || RuntimeChangeRefused(nil) || !RuntimeChangeRefused(&client.APIError{Message: "ISIS - IS-IS is enabled, runtime change not allowed."}) {
 		t.Error("RuntimeChangeRefused is wrong")
 	}
+}
+
+// TestWhileDisabledEnablesEveryArea covers a switch with two areas that does
+// not enable IS-IS in one of them: every area is tried, the areas that were
+// enabled are disabled again for undo, and IS-IS is enabled once more after
+// undo, also after a failed one. IS-IS only stays disabled in an area when the
+// switch refused the last attempt there, and the error names that area.
+func TestWhileDisabledEnablesEveryArea(t *testing.T) {
+	const (
+		offRemote = `/areas/REMOTE {"areaType":"REMOTE","sysAdminState":"OFF"}`
+		onRemote  = `/areas/REMOTE {"areaType":"REMOTE","sysAdminState":"ON"}`
+	)
+	failed := errors.New("failed")
+	for name, tc := range map[string]struct {
+		device   device
+		noUndo   bool
+		undoErr  error
+		requests []string
+		state    map[string]string
+		err      []string // parts of the error
+		notErr   string   // must not be in the error
+		disabled []string // the areas with a DisabledError
+	}{
+		"second area refused: the first is disabled again for undo": {
+			device:   device{refuseArea: map[string]int{"REMOTE": 1}},
+			requests: []string{off, offRemote, "change", on, onRemote, off, "undo", on, onRemote},
+			state:    map[string]string{"HOME": "ON", "REMOTE": "ON"}, err: []string{"REMOTE area: ", "refused in REMOTE", "previous settings were restored and IS-IS is enabled again"}, notErr: "STILL DISABLED",
+		},
+		"first area refused: the second is still enabled": {
+			device: device{refuseArea: map[string]int{"HOME": 1}}, noUndo: true,
+			requests: []string{off, offRemote, "change", on, onRemote},
+			state:    map[string]string{"HOME": "OFF", "REMOTE": "ON"}, err: []string{"IS-IS IS STILL DISABLED in the HOME area"}, notErr: "REMOTE area", disabled: []string{"HOME"},
+		},
+		"first area refused, also after undo": {
+			device:   device{refuseArea: map[string]int{"HOME": 2}},
+			requests: []string{off, offRemote, "change", on, onRemote, offRemote, "undo", on, onRemote},
+			state:    map[string]string{"HOME": "OFF", "REMOTE": "ON"}, err: []string{"refused to enable IS-IS with the new settings", "IS-IS IS STILL DISABLED in the HOME area"},
+			notErr: "DISABLED in the REMOTE", disabled: []string{"HOME"},
+		},
+		"both areas refused, also after undo": {
+			device:   device{refuseArea: map[string]int{"HOME": 2, "REMOTE": 2}},
+			requests: []string{off, offRemote, "change", on, onRemote, "undo", on, onRemote},
+			state:    map[string]string{"HOME": "OFF", "REMOTE": "OFF"}, err: []string{"IS-IS IS STILL DISABLED in the HOME area", "IS-IS IS STILL DISABLED in the REMOTE area"},
+			disabled: []string{"HOME", "REMOTE"},
+		},
+		"failed undo: IS-IS is enabled once more": {
+			device: device{refuseArea: map[string]int{"REMOTE": 1}}, undoErr: failed,
+			requests: []string{off, offRemote, "change", on, onRemote, off, "undo", on, onRemote},
+			state:    map[string]string{"HOME": "ON", "REMOTE": "ON"}, err: []string{"the previous settings could not be restored: failed", "refused in REMOTE"}, notErr: "STILL DISABLED",
+		},
+		"failed undo, and IS-IS does not start": {
+			device: device{refuseArea: map[string]int{"REMOTE": 2}}, undoErr: failed,
+			requests: []string{off, offRemote, "change", on, onRemote, off, "undo", on, onRemote},
+			state:    map[string]string{"HOME": "ON", "REMOTE": "OFF"}, err: []string{"could not be restored: failed", "IS-IS IS STILL DISABLED in the REMOTE area"},
+			notErr: "DISABLED in the HOME", disabled: []string{"REMOTE"},
+		},
+		"area is not disabled again: no undo, IS-IS is enabled": {
+			device:   device{refuseArea: map[string]int{"REMOTE": 1}, refuseOffAt: map[string]int{"HOME": 2}},
+			requests: []string{off, offRemote, "change", on, onRemote, off, on, onRemote},
+			state:    map[string]string{"HOME": "ON", "REMOTE": "ON"}, err: []string{"the previous settings were not restored: disable IS-IS"}, notErr: "STILL DISABLED",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := tc.device
+			d.state = map[string]string{"HOME": "ON", "REMOTE": "ON"}
+			undo := func(context.Context) error {
+				d.requests = append(d.requests, "undo")
+				return tc.undoErr
+			}
+			if tc.noUndo {
+				undo = nil
+			}
+			err := WhileDisabled(context.Background(), start(t, &d), func(context.Context) error {
+				d.requests = append(d.requests, "change")
+				return nil
+			}, undo)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			for _, part := range tc.err {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("the error does not contain %q: %v", part, err)
+				}
+			}
+			if tc.notErr != "" && strings.Contains(err.Error(), tc.notErr) {
+				t.Errorf("the error contains %q: %v", tc.notErr, err)
+			}
+			var disabled []string
+			for _, area := range []string{"HOME", "REMOTE"} {
+				if strings.Contains(err.Error(), "IS-IS IS STILL DISABLED in the "+area+" area") {
+					disabled = append(disabled, area)
+				}
+			}
+			// The areas that the error names are those that are disabled.
+			for _, area := range []string{"HOME", "REMOTE"} {
+				if (d.state[area] == "OFF") != slices.Contains(disabled, area) {
+					t.Errorf("IS-IS is %s in the %s area, but the error names %v", d.state[area], area, disabled)
+				}
+			}
+			if !reflect.DeepEqual(d.requests, tc.requests) || !reflect.DeepEqual(d.state, tc.state) || !reflect.DeepEqual(disabled, tc.disabled) {
+				t.Errorf("requests %q, state %v, disabled %v\nwant     %q, %v, %v", d.requests, d.state, disabled, tc.requests, tc.state, tc.disabled)
+			}
+		})
+	}
+}
+
+func TestLock(t *testing.T) {
+	first, second := start(t, &device{}), start(t, &device{})
+	unlock := Lock(first)
+	Lock(second)() // another switch
+	entered := make(chan struct{})
+	go func() {
+		defer Lock(first)()
+		close(entered)
+	}()
+	select {
+	case <-entered:
+		t.Fatal("the lock of a switch was taken twice")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	<-entered
 }

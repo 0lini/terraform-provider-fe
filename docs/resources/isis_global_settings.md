@@ -3,36 +3,76 @@
 page_title: "fe_isis_global_settings Resource - fe"
 subcategory: ""
 description: |-
-  Manages ISIS global settings for one HOME or REMOTE area. Declare at most one resource per area and device. Create adopts existing area settings. Peer changes temporarily disable ISIS for the area, reset the Default peer to IPv4 0.0.0.0 and VLAN 0, apply the desired peer settings, then apply the remaining ISIS settings and restore the planned or existing admin state. Successful intermediate steps are saved in state; a later failure can leave ISIS disabled or the peer reset until the configuration is reapplied. No-op updates do not reset the peer. Omitted settings are preserved. HOME-only fields cannot be configured for REMOTE. Destroy removes Terraform state without resetting device settings. Import using the area name, for example terraform import fe_isis_global_settings.home HOME. A setting that the switch only accepts while IS-IS is disabled, such as sys_id, is applied by disabling IS-IS in every area and enabling it again: the switch leaves the fabric for a moment, so do not change it on a switch that is only managed through the fabric. If the switch does not enable IS-IS with the new value, the previous one is restored. A switch with a configured SPBM nickname does that for a new sys_id, because it wants the nickname changed in the same step, which two resources cannot do (Fabric Engine 9.4.0.0: 'After changing ISIS system-id, SPBM nick-name must also be changed'): set sys_id before the nickname is configured.
+  Manages the IS-IS global settings of one HOME or REMOTE area, and the virtual IST (vIST) to the other switch of a cluster. Declare at most one resource per area and device. Create adopts existing settings. Omitted settings are preserved. HOME-only fields cannot be configured for REMOTE. Destroy removes Terraform state without resetting device settings. Import using the area name, for example terraform import fe_isis_global_settings.home HOME.
+  A setting that the switch only accepts while IS-IS is disabled, such as sys_id, is applied by disabling IS-IS in every area and enabling it again: the switch leaves the fabric for a moment, so do not change it on a switch that is only managed through the fabric. If the switch does not enable IS-IS with the new value, the previous one is restored. A switch with a configured SPBM nickname does that for a new sys_id, because it wants the nickname changed in the same step, which two resources cannot do (Fabric Engine 9.4.0.0: 'After changing ISIS system-id, SPBM nick-name must also be changed'): set sys_id before the nickname is configured.
+  vIST. peer_ip_address, vist_vlan_id, peer_sys_id, virtual_bmac and lacp_smlt_sys_id are the settings of the vIST. They belong to the switch, not to an area: configure them in the resource of one area. Both switches of a cluster need them, each with the address and system ID of the other one. Settings that are left out are not managed and keep the values of the switch. Create adopts a vIST that the switch already has, and changes the settings that the configuration has differently.
+  The vIST VLAN must exist with an I-SID and an IP address in the subnet of the peer, and without member ports. Set vist_vlan_id from the fe_vlan resource, so that both can be created in one apply. The VLAN is not read at plan time. At apply time, before IS-IS is disabled for a new address or VLAN of the vIST, the provider reads the VLAN and its I-SID and stops with an error, without changing anything, when the VLAN does not exist, has no IP address, no I-SID or member ports, or when the peer address is the address of the VLAN or outside its subnets. The switch checks everything else.
+  A change of the vIST disables IS-IS for a moment, because the switch does not accept it otherwise; only lacp_smlt_sys_id changes without that. IS-IS is disabled in every area that has it enabled, the vIST is removed and set again with all its settings, also when only one of them changes, and IS-IS is enabled again. Other settings that change in the same apply, such as sys_id, are changed in the same interruption. The switch leaves the fabric and comes back after some seconds. Change the two switches one after the other, with depends_on. Do not change the vIST on a switch that is only managed through the fabric: the provider would lose the connection while IS-IS is disabled and could not enable it again.
+  When the switch refuses the new vIST or a setting of the same apply, or does not enable IS-IS with them in one of the areas, the provider sets the previous vIST again, and the previous values of the settings that the switch reported, and enables IS-IS in the areas that had it enabled. It cannot restore them when the switch refuses the previous values too. It always tries to enable IS-IS once more; when the switch refuses that as well, IS-IS stays disabled and the error names each area in which it is.
+  Create the vIST after both switches have their final IS-IS system ID and SPBM nickname. On virtual Fabric Engine 9.3.1.0 and 9.4.0.0 a vIST stayed down after the nickname of one switch changed, until it was removed and configured again or IS-IS was restarted on the other switch.
+  Removing the vIST. Removing this resource from the configuration leaves the vIST on the switch. vist_vlan_id = 0 removes it: peer_ip_address, peer_sys_id, virtual_bmac and lacp_smlt_sys_id must then be left out or have their empty values (0.0.0.0, 0000.0000.0000, 00:00:00:00:00:00), and are removed too. The switch refuses to change the I-SID of the vIST VLAN or to delete it while the vIST uses it. So another vIST VLAN, or another I-SID or address of it, takes two applies: first vist_vlan_id = 0, then the new VLAN and the vIST settings.
 ---
 
 # fe_isis_global_settings (Resource)
 
-Manages ISIS global settings for one HOME or REMOTE area. Declare at most one resource per area and device. Create adopts existing area settings. Peer changes temporarily disable ISIS for the area, reset the Default peer to IPv4 0.0.0.0 and VLAN 0, apply the desired peer settings, then apply the remaining ISIS settings and restore the planned or existing admin state. Successful intermediate steps are saved in state; a later failure can leave ISIS disabled or the peer reset until the configuration is reapplied. No-op updates do not reset the peer. Omitted settings are preserved. HOME-only fields cannot be configured for REMOTE. Destroy removes Terraform state without resetting device settings. Import using the area name, for example `terraform import fe_isis_global_settings.home HOME`. A setting that the switch only accepts while IS-IS is disabled, such as sys_id, is applied by disabling IS-IS in every area and enabling it again: the switch leaves the fabric for a moment, so do not change it on a switch that is only managed through the fabric. If the switch does not enable IS-IS with the new value, the previous one is restored. A switch with a configured SPBM nickname does that for a new sys_id, because it wants the nickname changed in the same step, which two resources cannot do (Fabric Engine 9.4.0.0: 'After changing ISIS system-id, SPBM nick-name must also be changed'): set sys_id before the nickname is configured.
+Manages the IS-IS global settings of one HOME or REMOTE area, and the virtual IST (vIST) to the other switch of a cluster. Declare at most one resource per area and device. Create adopts existing settings. Omitted settings are preserved. HOME-only fields cannot be configured for REMOTE. Destroy removes Terraform state without resetting device settings. Import using the area name, for example `terraform import fe_isis_global_settings.home HOME`.
+
+A setting that the switch only accepts while IS-IS is disabled, such as sys_id, is applied by disabling IS-IS in every area and enabling it again: the switch leaves the fabric for a moment, so do not change it on a switch that is only managed through the fabric. If the switch does not enable IS-IS with the new value, the previous one is restored. A switch with a configured SPBM nickname does that for a new sys_id, because it wants the nickname changed in the same step, which two resources cannot do (Fabric Engine 9.4.0.0: 'After changing ISIS system-id, SPBM nick-name must also be changed'): set sys_id before the nickname is configured.
+
+**vIST.** `peer_ip_address`, `vist_vlan_id`, `peer_sys_id`, `virtual_bmac` and `lacp_smlt_sys_id` are the settings of the vIST. They belong to the switch, not to an area: configure them in the resource of one area. Both switches of a cluster need them, each with the address and system ID of the other one. Settings that are left out are not managed and keep the values of the switch. Create adopts a vIST that the switch already has, and changes the settings that the configuration has differently.
+
+The vIST VLAN must exist with an I-SID and an IP address in the subnet of the peer, and without member ports. Set `vist_vlan_id` from the `fe_vlan` resource, so that both can be created in one apply. The VLAN is not read at plan time. At apply time, before IS-IS is disabled for a new address or VLAN of the vIST, the provider reads the VLAN and its I-SID and stops with an error, without changing anything, when the VLAN does not exist, has no IP address, no I-SID or member ports, or when the peer address is the address of the VLAN or outside its subnets. The switch checks everything else.
+
+**A change of the vIST disables IS-IS for a moment**, because the switch does not accept it otherwise; only `lacp_smlt_sys_id` changes without that. IS-IS is disabled in every area that has it enabled, the vIST is removed and set again with all its settings, also when only one of them changes, and IS-IS is enabled again. Other settings that change in the same apply, such as sys_id, are changed in the same interruption. The switch leaves the fabric and comes back after some seconds. Change the two switches one after the other, with `depends_on`. Do not change the vIST on a switch that is only managed through the fabric: the provider would lose the connection while IS-IS is disabled and could not enable it again.
+
+When the switch refuses the new vIST or a setting of the same apply, or does not enable IS-IS with them in one of the areas, the provider sets the previous vIST again, and the previous values of the settings that the switch reported, and enables IS-IS in the areas that had it enabled. It cannot restore them when the switch refuses the previous values too. It always tries to enable IS-IS once more; when the switch refuses that as well, IS-IS stays disabled and the error names each area in which it is.
+
+Create the vIST after both switches have their final IS-IS system ID and SPBM nickname. On virtual Fabric Engine 9.3.1.0 and 9.4.0.0 a vIST stayed down after the nickname of one switch changed, until it was removed and configured again or IS-IS was restarted on the other switch.
+
+**Removing the vIST.** Removing this resource from the configuration leaves the vIST on the switch. `vist_vlan_id = 0` removes it: `peer_ip_address`, `peer_sys_id`, `virtual_bmac` and `lacp_smlt_sys_id` must then be left out or have their empty values (`0.0.0.0`, `0000.0000.0000`, `00:00:00:00:00:00`), and are removed too. The switch refuses to change the I-SID of the vIST VLAN or to delete it while the vIST uses it. So another vIST VLAN, or another I-SID or address of it, takes two applies: first `vist_vlan_id = 0`, then the new VLAN and the vIST settings.
 
 ## Example Usage
 
 ```terraform
+# The vIST VLAN needs an I-SID, an IP address and no member ports.
+resource "fe_vlan" "vist" {
+  id        = 4000
+  name      = "vist"
+  vlan_type = "PORT_MSTP_RSTP"
+  stp_name  = "0"
+  isid      = 15994000
+  isid_name = "vist"
+
+  address_list = [{
+    address = { ip_address_type = "IPv4", address = "192.0.2.1", mask_length = 30 }
+  }]
+}
+
 resource "fe_isis_global_settings" "home" {
   area_type           = "HOME"
   manual_area_address = "49.0001"
   sys_id              = "0011.2233.4455"
   sys_admin_state     = "ON"
-  peer_sys_id         = "0011.2233.4466"
-  vist_vlan_id        = 4000
+
+  # The vIST to the other switch of the cluster. That one needs the same with
+  # address 192.0.2.2, and 192.0.2.1 and the system ID of this switch as peer.
+  vist_vlan_id = fe_vlan.vist.id
+  peer_sys_id  = "0011.2233.4466"
   peer_ip_address = {
     ip_address_type = "IPv4"
     address         = "192.0.2.2"
   }
+
+  # A switch with a configured sys_id needs it. The same on both switches.
+  virtual_bmac = "02:11:22:33:44:01"
+
+  # To remove the vIST, replace its settings above by: vist_vlan_id = 0
 }
 
 resource "fe_isis_global_settings" "remote" {
   area_type           = "REMOTE"
   manual_area_address = "49.0002"
   sys_admin_state     = "ON"
-  peer_sys_id         = fe_isis_global_settings.home.peer_sys_id
-  peer_ip_address     = fe_isis_global_settings.home.peer_ip_address
-  vist_vlan_id        = fe_isis_global_settings.home.vist_vlan_id
 }
 ```
 
@@ -73,15 +113,15 @@ area.
 available in home area.
 - `ip_tunnel_vrf` (String) VRF name associated with IP tunnel. This attribute is 
 available in home area.
+- `lacp_smlt_sys_id` (String) System ID for LACP on SMLTs, a MAC address. The switch reports it in lower case; upper case is the same value. Both switches need the same value. The switch accepts a change while IS-IS is enabled. `00:00:00:00:00:00` is the empty value. Keeps the value of the switch when omitted. Destroy leaves it unchanged.
 - `manual_area_address` (String) A manually configured area address for this system. This 
 attribute is available in both areas.
-- `peer_ip_address` (Attributes) Device-wide vIST partner address, tied to MLAG peerId Default because VOSS supports only one peer. Required in configuration or state when sys_admin_state is ON. Fabric Engine documents IPv4-only peer support; IPv6 is validated structurally but may be rejected by the device. Peer settings are shared by all areas; keep values consistent across resources. Destroy leaves them unchanged. (see [below for nested schema](#nestedatt--peer_ip_address))
-- `peer_sys_id` (String) Device-wide SPBM SMLT partner system ID in xxxx.xxxx.xxxx hexadecimal format, tied to MLAG peerId Default because VOSS supports only one peer. Required in configuration or state when sys_admin_state is ON. This is the partner's ID, not the local sys_id. Destroy leaves it unchanged.
+- `peer_ip_address` (Attributes) IP address of the other switch of the cluster in the vIST VLAN. Needs `vist_vlan_id` in configuration or state. Keeps the value of the switch when omitted. Destroy leaves it unchanged. (see [below for nested schema](#nestedatt--peer_ip_address))
+- `peer_sys_id` (String) IS-IS system ID of the other switch of the cluster, for example `0011.2233.4455`; not the `sys_id` of this switch. The switch reports it in lower case; upper case is the same value. `0000.0000.0000` is the empty value. Keeps the value of the switch when omitted. Destroy leaves it unchanged.
 - `sys_admin_state` (String) The administrative state of this Intermediate System. 
 Setting this object to the value 'on' when its current 
 value is 'off' enables the Intermediate System. This 
 attribute is available in both areas.
- ON requires peer_sys_id and peer_ip_address in configuration or saved state. Configured peer changes are applied before enabling ISIS.
 - `sys_id` (String) The ID for this Intermediate System. This value is 
 appended to each of the area addresses to form the 
 Network Entity Titles. This attribute is available
@@ -106,15 +146,16 @@ system has not run out of memory. This attribute is
 available in home area.
 - `sys_name` (String) The hostname listed in LSP, or the system name if host
 name is not configured.
-- `vist_vlan_id` (Number) VLAN identifier of virtual inter-switch trunk - Fabric Engine (VOSS) only. Required in configuration or state if peer_ip_address is set. Tied to peerId Default, the only peer supported on VOSS. Sent together with the peer IP address in the MLAG PATCH. When explicitly configured and known, planning reads the VLAN and L2 I-SID configuration to verify an existing local IP interface, a distinct peer IP in the same subnet, empty tagged and untagged interface lists, and a CVLAN I-SID binding whose platformVlanId matches the chosen VLAN. These VLAN prerequisites must already exist on the device when planning runs. Destroy leaves it unchanged.
+- `virtual_bmac` (String) Virtual backbone MAC address of the cluster. The switch reports it in lower case; upper case is the same value. Both switches need the same value, which must be unique in the fabric. Required on switches with a configured IS-IS system ID (`sys_id`) that have a `peer_sys_id`: they do not enable IS-IS without it. Omit it on switches with an automatically assigned system ID, which choose the address themselves and replace a configured one: every apply then fails with an error that names both addresses, until `virtual_bmac` is removed from the configuration. `00:00:00:00:00:00` is the empty value. When omitted, the value of the switch is kept; it is known after apply when anything else changes, because the switch may choose another one when IS-IS starts. Destroy leaves it unchanged.
+- `vist_vlan_id` (Number) ID of the vIST VLAN, 1 to 4094, or 0 for no vIST. Needs `peer_ip_address`: the switch only accepts the two together. Set it from the `fe_vlan` resource, so that the VLAN is created first. With 0 the vIST is removed, and the other vIST settings must be left out or have their empty values. Keeps the value of the switch when omitted. Destroy leaves it unchanged.
 
 <a id="nestedatt--peer_ip_address"></a>
 ### Nested Schema for `peer_ip_address`
 
 Required:
 
-- `address` (String) Peer IP address matching ip_address_type. Maps to API address.
-- `ip_address_type` (String) Address family: IPv4 or IPv6. Maps to API ipAddressType.
+- `address` (String) The IP address, of the family of `ip_address_type`. `0.0.0.0` is the empty value, only valid with `vist_vlan_id = 0`.
+- `ip_address_type` (String) Address family: `IPv4` or `IPv6`. Fabric Engine documents IPv4 only for the vIST; IPv6 is checked for its format and left to the switch.
 
 ## Import
 

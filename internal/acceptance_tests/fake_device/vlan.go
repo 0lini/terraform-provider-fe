@@ -51,10 +51,6 @@ func vlanSettings(body []byte, create bool) (map[string]any, error) {
 
 func (d *Device) routeVLAN(w http.ResponseWriter, request *http.Request, endpoint string, body []byte) bool {
 	const configurationPath = "/v0/configuration/vlan"
-	if request.Method == http.MethodGet && endpoint == "/v0/configuration/spbm/l2/isid" {
-		writeJSON(w, map[string]any{"cvlan": []any{}, "suni": []any{}, "tuni": []any{}})
-		return true
-	}
 	if request.Method == http.MethodPost && strings.HasPrefix(endpoint, "/v0/operation/vlan/") {
 		parts := strings.Split(strings.TrimPrefix(endpoint, "/v0/operation/vlan/"), "/")
 		if len(parts) != 3 || parts[1] != "interfaces" || (parts[2] != ":add" && parts[2] != ":remove") {

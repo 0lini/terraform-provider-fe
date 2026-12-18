@@ -893,6 +893,10 @@
         "type": "tftypes.String",
         "computed": true
       },
+      "lacp_smlt_sys_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
       "peer_ip_address": {
         "type": "nested single",
         "computed": true
@@ -906,6 +910,10 @@
         "computed": true
       },
       "peer_sys_id": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "virtual_bmac": {
         "type": "tftypes.String",
         "computed": true
       },
@@ -1022,6 +1030,212 @@
         "computed": true
       },
       "lags.origin": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_mlag_peer_state": {
+      "chkpt_state": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "counters": {
+        "type": "nested single",
+        "computed": true
+      },
+      "counters.delete_mac_address_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.delete_mac_address_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.dialect_negotiate_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.dialect_negotiate_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.entry_update_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.entry_update_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.hello_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.hello_timeouts": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.hello_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.igmp_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.igmp_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.learn_mac_address_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.learn_mac_address_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.mac_address_ageout_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.mac_address_ageout_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.mac_address_expired_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.mac_address_expired_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.mlt_table_sync_request_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.mlt_table_sync_request_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.mlt_table_sync_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.mlt_table_sync_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.poll_count_high_watermark": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.port_down_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.port_down_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.port_update_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.port_update_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.request_mac_table_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.request_mac_table_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.send_mac_address_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.send_mac_address_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.smlt_down_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.smlt_down_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.smlt_up_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.smlt_up_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.transaction_queue_high_watermark": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.unknown_message_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.update_response_rx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "counters.update_response_tx": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "local_identifier": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "local_ip_address": {
+        "type": "nested single",
+        "computed": true
+      },
+      "local_ip_address.address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "local_ip_address.ip_address_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "local_vlan_id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "mlt_vist_state": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "peer_identifier": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "peer_ip_address": {
+        "type": "nested single",
+        "computed": true
+      },
+      "peer_ip_address.address": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "peer_ip_address.ip_address_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "smlt_split_beb": {
         "type": "tftypes.String",
         "computed": true
       }
@@ -2028,6 +2242,11 @@
         "optional": true,
         "computed": true
       },
+      "lacp_smlt_sys_id": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
       "manual_area_address": {
         "type": "tftypes.String",
         "optional": true,
@@ -2072,6 +2291,11 @@
         "computed": true
       },
       "sys_name": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "virtual_bmac": {
         "type": "tftypes.String",
         "optional": true,
         "computed": true

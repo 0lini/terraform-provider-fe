@@ -357,6 +357,8 @@ func (r *spbmInstanceResource) Create(ctx context.Context, req resource.CreateRe
 	if !configure.Ready(r.client, &resp.Diagnostics) {
 		return
 	}
+	// It changes settings of IS-IS areas, for which IS-IS may be disabled.
+	defer isis.Lock(r.client)()
 	var planned spbmInstanceResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
 	wanted := spbmKnownValues(ctx, req.Plan, &resp.Diagnostics)
@@ -501,6 +503,8 @@ func (r *spbmInstanceResource) Update(ctx context.Context, req resource.UpdateRe
 	if !configure.Ready(r.client, &resp.Diagnostics) {
 		return
 	}
+	// It changes settings of IS-IS areas, for which IS-IS may be disabled.
+	defer isis.Lock(r.client)()
 	var planned spbmInstanceResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &planned)...)
 	wanted := spbmKnownValues(ctx, req.Plan, &resp.Diagnostics)
@@ -621,6 +625,8 @@ func (r *spbmInstanceResource) Delete(ctx context.Context, req resource.DeleteRe
 	if !configure.Ready(r.client, &resp.Diagnostics) || !r.checkConfigMode(ctx, "deleting", &resp.Diagnostics) {
 		return
 	}
+	// It changes settings of IS-IS areas, for which IS-IS may be disabled.
+	defer isis.Lock(r.client)()
 	requestPath := isisPath + "/" + strconv.FormatInt(id, 10)
 	if area == "HOME" {
 		if err := r.client.Do(ctx, http.MethodDelete, requestPath+"/areas/"+area, nil, nil); err != nil && !client.NotFound(err) {
