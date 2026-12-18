@@ -6,6 +6,7 @@ package fakedevice
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -30,6 +31,53 @@ func (d *Device) DeleteVLAN(id string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.vlans, id)
+}
+
+// activeLACPLAG returns the ID of the LACP or VLACP LAG that has port as a
+// member and whose LACP is up (SetLACPUp), or "".
+func (d *Device) activeLACPLAG(port string) string {
+	for id, lag := range d.lags {
+		if d.lacpUp[id] && (lag.Mode == "LACP" || lag.Mode == "VLACP") && slices.Contains(lag.MemberPorts, port) {
+			return id
+		}
+	}
+	return ""
+}
+
+// vlanResponse returns a VLAN as GET reports it. The VLANs of an LACP LAG are
+// configured on its member ports, and the device keeps them that way; while
+// LACP is up, GET reports one LAG entry instead of the member port entries,
+// in both interface lists, and the port entries again once LACP is down.
+// Measured on virtual Fabric Engine 9.4.0.0 (lacp_vlan_probe.py in the lab
+// tests) with a LAG of one member port; several member ports are reported as
+// one LAG entry here by analogy. VLACP was not measured and follows LACP.
+func (d *Device) vlanResponse(settings map[string]any) map[string]any {
+	result := maps.Clone(settings)
+	for _, field := range []string{"taggedInterfaces", "untaggedInterfaces"} {
+		members, ok := settings[field].([]any)
+		if !ok {
+			continue
+		}
+		reported := []any{}
+		seen := map[string]bool{}
+		for _, member := range members {
+			entry, _ := member.(map[string]any)
+			port, _ := entry["interfaceName"].(string)
+			lag := ""
+			if entry["interfaceType"] == "PORT" {
+				lag = d.activeLACPLAG(port)
+			}
+			switch {
+			case lag == "":
+				reported = append(reported, member)
+			case !seen[lag]:
+				seen[lag] = true
+				reported = append(reported, map[string]any{"interfaceType": "LAG", "interfaceName": lag})
+			}
+		}
+		result[field] = reported
+	}
+	return result
 }
 
 func vlanSettings(body []byte, create bool) (map[string]any, error) {
@@ -82,9 +130,29 @@ func (d *Device) routeVLAN(w http.ResponseWriter, request *http.Request, endpoin
 			}
 			members, _ := settings[field].([]any)
 			member := map[string]any{"interfaceType": entry["interfaceType"], "interfaceName": entry["interfaceName"]}
+			// The LAG entry of an LACP LAG that is up (see vlanResponse) stands
+			// for its member ports: adding it is refused, removing it removes
+			// every member port, after which the VLAN has no member on the LAG.
+			// Adding a member port is accepted and reported as the LAG again.
+			// Measured on virtual Fabric Engine 9.4.0.0 (lacp_vlan_probe.py in
+			// the lab tests).
+			var lagPorts []string
+			name, _ := entry["interfaceName"].(string)
+			if lag, exists := d.lags[name]; exists && entry["interfaceType"] == "LAG" && d.lacpUp[name] && (lag.Mode == "LACP" || lag.Mode == "VLACP") {
+				if parts[2] == ":add" {
+					results = append(results, map[string]any{"statusCode": http.StatusUnprocessableEntity, "errorMessage": "This MLT is used for link aggregation(LACP)"})
+					continue
+				}
+				lagPorts = lag.MemberPorts
+			}
 			updated := []any{}
 			found := false
 			for _, existing := range members {
+				if existingEntry, _ := existing.(map[string]any); existingEntry["interfaceType"] == "PORT" {
+					if port, _ := existingEntry["interfaceName"].(string); slices.Contains(lagPorts, port) {
+						continue
+					}
+				}
 				if reflect.DeepEqual(existing, member) {
 					found = true
 					if parts[2] == ":remove" {
@@ -160,7 +228,7 @@ func (d *Device) routeVLAN(w http.ResponseWriter, request *http.Request, endpoin
 		for _, key := range keys {
 			settings := d.vlans[key]
 			if endpoint == configurationPath {
-				result = append(result, settings)
+				result = append(result, d.vlanResponse(settings))
 			} else {
 				result = append(result, map[string]any{"vlanId": settings["id"], "name": settings["name"], "state": "ACTIVE"})
 			}
@@ -190,7 +258,7 @@ func (d *Device) routeVLAN(w http.ResponseWriter, request *http.Request, endpoin
 	}
 	switch {
 	case request.Method == http.MethodGet && prefix == configurationPath+"/" && len(parts) == 1:
-		writeJSON(w, settings)
+		writeJSON(w, d.vlanResponse(settings))
 	case request.Method == http.MethodGet && prefix == "/v1/state/vlan/" && len(parts) == 1:
 		writeJSON(w, map[string]any{"name": settings["name"], "state": "ACTIVE"})
 	case request.Method == http.MethodPatch && prefix == configurationPath+"/" && len(parts) == 1:

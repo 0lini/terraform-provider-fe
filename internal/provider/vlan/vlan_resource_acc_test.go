@@ -338,3 +338,242 @@ resource "fe_vlan" "test" {
 		},
 	})
 }
+
+// checkNoMembershipChange fails when the step sent a membership operation for
+// the VLAN; the step's PreConfig must call device.ResetRequests.
+func checkNoMembershipChange(device *fakedevice.Device, vlan string) resource.TestCheckFunc {
+	return resource.ComposeAggregateTestCheckFunc(
+		acctest.CheckRequestCount(device, http.MethodPost, "/v0/operation/vlan/"+vlan+"/interfaces/:remove", 0),
+		acctest.CheckRequestCount(device, http.MethodPost, "/v0/operation/vlan/"+vlan+"/interfaces/:add", 0),
+	)
+}
+
+// checkMembershipChange compares the body of the one membership operation
+// (":add" or ":remove") the step sent for the VLAN.
+func checkMembershipChange(device *fakedevice.Device, vlan, operation, want string) resource.TestCheckFunc {
+	return acctest.CheckDevice(func() error {
+		var bodies []string
+		for _, request := range device.Requests() {
+			if request.Method == http.MethodPost && request.Path == "/v0/operation/vlan/"+vlan+"/interfaces/"+operation {
+				bodies = append(bodies, string(request.Body))
+			}
+		}
+		if len(bodies) != 1 || bodies[0] != want {
+			return fmt.Errorf("VLAN %s %s requests %v, want one with %s", vlan, operation, bodies, want)
+		}
+		return nil
+	})
+}
+
+// TestAccVlanResourceLacpLagMembers checks the VLANs of an LACP LAG, which are
+// configured on its member ports: the switch reports the ports as the LAG
+// while LACP is up (measured on virtual Fabric Engine 9.4.0.0,
+// lacp_vlan_probe.py in the lab tests). That is no difference, and nothing is
+// removed and added again, which would take the VLAN off the LAG; changes made
+// on the device are still found and repaired.
+func TestAccVlanResourceLacpLagMembers(t *testing.T) {
+	device := fakedevice.New(t)
+	// The LAG is created after the VLANs of its member ports.
+	config := acctest.ProviderConfig(device) + `
+resource "fe_vlan" "untagged" {
+  id                  = 700
+  vlan_type           = "PORT_MSTP_RSTP"
+  stp_name            = "0"
+  untagged_interfaces = [{ interface_type = "PORT", interface_name = "1:13" }, { interface_type = "PORT", interface_name = "1:14" }]
+  tagged_interfaces   = [{ interface_type = "PORT", interface_name = "1:20" }]
+}
+resource "fe_vlan" "tagged" {
+  id                = 701
+  vlan_type         = "PORT_MSTP_RSTP"
+  stp_name          = "0"
+  tagged_interfaces = [{ interface_type = "PORT", interface_name = "1:14" }, { interface_type = "PORT", interface_name = "1:13" }]
+}
+resource "fe_lag" "test" {
+  id           = "13"
+  mode         = "LACP"
+  lacp_key     = "13"
+  member_ports = ["1:13", "1:14"]
+  depends_on   = [fe_vlan.untagged, fe_vlan.tagged]
+}
+`
+	noChange := resource.ComposeAggregateTestCheckFunc(
+		checkNoMembershipChange(device, "700"),
+		checkNoMembershipChange(device, "701"),
+		resource.TestCheckResourceAttr("fe_vlan.untagged", "untagged_interfaces.#", "2"),
+		resource.TestCheckResourceAttr("fe_vlan.untagged", "untagged_interfaces.0.interface_type", "PORT"),
+		resource.TestCheckResourceAttr("fe_vlan.untagged", "untagged_interfaces.0.interface_name", "1:13"),
+		resource.TestCheckResourceAttr("fe_vlan.untagged", "untagged_interfaces.1.interface_name", "1:14"),
+		resource.TestCheckResourceAttr("fe_vlan.untagged", "tagged_interfaces.0.interface_name", "1:20"),
+		resource.TestCheckResourceAttr("fe_vlan.tagged", "tagged_interfaces.#", "2"),
+		resource.TestCheckResourceAttr("fe_vlan.tagged", "tagged_interfaces.0.interface_type", "PORT"),
+		resource.TestCheckResourceAttr("fe_vlan.tagged", "tagged_interfaces.0.interface_name", "1:14"),
+		resource.TestCheckResourceAttr("fe_vlan.tagged", "tagged_interfaces.1.interface_name", "1:13"),
+	)
+	emptyPlan := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config},
+			{
+				// LACP is negotiated: the device reports LAG 13 instead of the ports.
+				PreConfig: func() {
+					device.SetLACPUp("13", true)
+					device.ResetRequests()
+				},
+				Config:           config,
+				ConfigPlanChecks: emptyPlan,
+				Check:            noChange,
+			},
+			{
+				// LACP is down again: the device reports the ports.
+				PreConfig: func() {
+					device.SetLACPUp("13", false)
+					device.ResetRequests()
+				},
+				Config:           config,
+				ConfigPlanChecks: emptyPlan,
+				Check:            noChange,
+			},
+			{
+				// Changes on the device while LACP is up: the LAG is no member of
+				// VLAN 700 any more, and VLAN 701 has another port.
+				PreConfig: func() {
+					device.SetLACPUp("13", true)
+					untagged, _ := device.VLAN("700")
+					untagged["untaggedInterfaces"] = []any{}
+					device.SetVLAN("700", untagged)
+					tagged, _ := device.VLAN("701")
+					members, _ := tagged["taggedInterfaces"].([]any)
+					tagged["taggedInterfaces"] = append(append([]any{}, members...), map[string]any{"interfaceType": "PORT", "interfaceName": "1:21"})
+					device.SetVLAN("701", tagged)
+					device.ResetRequests()
+				},
+				Config: config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("fe_vlan.untagged", plancheck.ResourceActionUpdate),
+					plancheck.ExpectResourceAction("fe_vlan.tagged", plancheck.ResourceActionUpdate),
+					plancheck.ExpectResourceAction("fe_lag.test", plancheck.ResourceActionNoop),
+				}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					acctest.CheckRequestCount(device, http.MethodPost, "/v0/operation/vlan/700/interfaces/:remove", 0),
+					checkMembershipChange(device, "700", ":add", `[{"interfaceName":"1:13","interfaceType":"PORT","tagType":"UNTAG"},{"interfaceName":"1:14","interfaceType":"PORT","tagType":"UNTAG"}]`),
+					checkMembershipChange(device, "701", ":remove", `[{"interfaceName":"1:21","interfaceType":"PORT","tagType":"TAG"}]`),
+					acctest.CheckRequestCount(device, http.MethodPost, "/v0/operation/vlan/701/interfaces/:add", 0),
+					acctest.CheckDevice(func() error {
+						untagged, _ := device.VLAN("700")
+						tagged, _ := device.VLAN("701")
+						if got := fmt.Sprint(untagged["untaggedInterfaces"], tagged["taggedInterfaces"]); got != "[map[interfaceName:1:13 interfaceType:PORT] map[interfaceName:1:14 interfaceType:PORT]] [map[interfaceName:1:14 interfaceType:PORT] map[interfaceName:1:13 interfaceType:PORT]]" {
+							return fmt.Errorf("VLAN members on the device after the repair: %s", got)
+						}
+						return nil
+					}),
+				),
+			},
+			{
+				PreConfig:        device.ResetRequests,
+				Config:           config,
+				ConfigPlanChecks: emptyPlan,
+				Check:            noChange,
+			},
+		},
+	})
+}
+
+// lacpLagDevice returns a device with VLAN 700 on the member ports of LACP LAG
+// 13, whose LACP is up, so that the device reports the LAG as the member.
+func lacpLagDevice(t *testing.T) (*fakedevice.Device, string) {
+	t.Helper()
+	device := fakedevice.New(t)
+	device.SetVLAN("700", map[string]any{
+		"id": 700, "name": "VLAN-700", "vlanType": "PORT_MSTP_RSTP", "vrName": "GlobalRouter", "dynamic": false, "l3Mtu": 1500, "stpName": "0",
+		"taggedInterfaces": []any{},
+		"untaggedInterfaces": []any{
+			map[string]any{"interfaceType": "PORT", "interfaceName": "1:13"},
+			map[string]any{"interfaceType": "PORT", "interfaceName": "1:14"},
+		},
+	})
+	device.SetLAG(fakedevice.LAG{ID: "13", Mode: "LACP", LACPKey: "13", MemberPorts: []string{"1:13", "1:14"}})
+	device.SetLACPUp("13", true)
+	return device, acctest.ProviderConfig(device) + `
+resource "fe_vlan" "test" {
+  id                  = 700
+  vlan_type           = "PORT_MSTP_RSTP"
+  stp_name            = "0"
+  untagged_interfaces = [{ interface_type = "PORT", interface_name = "1:13" }, { interface_type = "PORT", interface_name = "1:14" }]
+}
+`
+}
+
+// TestAccVlanResourceLacpLagImport imports a VLAN while LACP is up. The import
+// has no earlier value to compare with, so the state gets the LAG as the device
+// reports it. The configuration has the member ports: the first apply changes
+// only the state and sends no membership operation.
+func TestAccVlanResourceLacpLagImport(t *testing.T) {
+	device, config := lacpLagDevice(t)
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:             config,
+				ResourceName:       "fe_vlan.test",
+				ImportState:        true,
+				ImportStateId:      "700",
+				ImportStatePersist: true,
+			},
+			{
+				PreConfig: device.ResetRequests,
+				Config:    config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("fe_vlan.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkNoMembershipChange(device, "700"),
+					acctest.CheckRequestCount(device, http.MethodPatch, "/v0/configuration/vlan/700", 0),
+					resource.TestCheckResourceAttr("fe_vlan.test", "untagged_interfaces.#", "2"),
+					resource.TestCheckResourceAttr("fe_vlan.test", "untagged_interfaces.0.interface_type", "PORT"),
+					resource.TestCheckResourceAttr("fe_vlan.test", "untagged_interfaces.0.interface_name", "1:13"),
+					resource.TestCheckResourceAttr("fe_vlan.test", "untagged_interfaces.1.interface_name", "1:14"),
+				),
+			},
+			{
+				PreConfig:        device.ResetRequests,
+				Config:           config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+				Check:            checkNoMembershipChange(device, "700"),
+			},
+		},
+	})
+}
+
+// TestAccVlanResourceLacpLagAdopt creates a VLAN that exists on the device
+// while LACP is up: the configured member ports match the reported LAG, so the
+// VLAN is adopted without a change.
+func TestAccVlanResourceLacpLagAdopt(t *testing.T) {
+	device, config := lacpLagDevice(t)
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				PreConfig: device.ResetRequests,
+				Config:    config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkNoMembershipChange(device, "700"),
+					acctest.CheckRequestCount(device, http.MethodPost, "/v0/configuration/vrf/GlobalRouter/vlan", 0),
+					acctest.CheckRequestCount(device, http.MethodPatch, "/v0/configuration/vlan/700", 0),
+					resource.TestCheckResourceAttr("fe_vlan.test", "untagged_interfaces.#", "2"),
+					resource.TestCheckResourceAttr("fe_vlan.test", "untagged_interfaces.0.interface_type", "PORT"),
+					resource.TestCheckResourceAttr("fe_vlan.test", "untagged_interfaces.1.interface_name", "1:14"),
+				),
+			},
+			{
+				PreConfig:        device.ResetRequests,
+				Config:           config,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+				Check:            checkNoMembershipChange(device, "700"),
+			},
+		},
+	})
+}

@@ -86,6 +86,7 @@ type Device struct {
 	tokens    map[string]bool
 	nextToken int
 	lags      map[string]*LAG
+	lacpUp    map[string]bool // the LAGs whose LACP is negotiated, see SetLACPUp
 	vlans     map[string]map[string]any
 	autosense map[string]any
 	isids     map[int64]bool // the I-SIDs that exist on the device
@@ -116,6 +117,7 @@ func New(t testing.TB) *Device {
 	d := &Device{
 		tokens:    map[string]bool{},
 		lags:      map[string]*LAG{},
+		lacpUp:    map[string]bool{},
 		vlans:     map[string]map[string]any{},
 		autosense: AutosenseDefaults(),
 		isids:     map[int64]bool{autosenseDefaultOnboardingISID: true},
@@ -291,6 +293,21 @@ func (d *Device) DeleteLAG(id string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	delete(d.lags, id)
+	delete(d.lacpUp, id)
+}
+
+// SetLACPUp marks the LACP of a LAG as negotiated with a partner (up) or not.
+// The fake has no links, so LACP is down until a test says otherwise. It has
+// an effect only while the LAG exists with mode LACP or VLACP: the VLAN
+// endpoints then report and handle its member ports as the LAG (vlan.go).
+func (d *Device) SetLACPUp(id string, up bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if up {
+		d.lacpUp[id] = true
+	} else {
+		delete(d.lacpUp, id)
+	}
 }
 
 // Autosense returns a copy of the global auto-sense settings.
@@ -667,6 +684,7 @@ func (d *Device) lagByID(w http.ResponseWriter, method, id string, body []byte) 
 			return
 		}
 		delete(d.lags, id)
+		delete(d.lacpUp, id)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		writeError(w, http.StatusMethodNotAllowed, path, "method not allowed")

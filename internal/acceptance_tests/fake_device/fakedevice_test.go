@@ -476,3 +476,77 @@ func TestLinkFlapRules(t *testing.T) {
 	step(`{"enabled":true,"disablePort":true,"interval":30}`, http.StatusNoContent, map[string]any{"enabled": true, "generateTrap": false, "disablePort": true, "interval": int64(30)})
 	step(`{"enabled":true}`, http.StatusNoContent, map[string]any{"enabled": true}) // already on: nothing to refuse
 }
+
+// TestVLANMembersOfLACPLAG checks the sequence measured on virtual Fabric
+// Engine 9.4.0.0 (lacp_vlan_probe.py in the lab tests).
+func TestVLANMembersOfLACPLAG(t *testing.T) {
+	d := New(t)
+	token := login(t, d)
+	const vlan, operation = "/v0/configuration/vlan/700", "/v0/operation/vlan/700/interfaces/"
+	expect := func(step, wantUntagged, wantTagged string) {
+		t.Helper()
+		_, body := call(t, d, token, http.MethodGet, vlan, "")
+		var got struct {
+			Untagged json.RawMessage `json:"untaggedInterfaces"`
+			Tagged   json.RawMessage `json:"taggedInterfaces"`
+		}
+		if err := json.Unmarshal([]byte(body), &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got.Untagged) != wantUntagged || string(got.Tagged) != wantTagged {
+			t.Errorf("%s: untagged %s, tagged %s; want %s and %s", step, got.Untagged, got.Tagged, wantUntagged, wantTagged)
+		}
+		if _, list := call(t, d, token, http.MethodGet, "/v0/configuration/vlan", ""); !strings.Contains(list, `"untaggedInterfaces":`+wantUntagged) {
+			t.Errorf("%s: the VLAN list reports %s, want untagged %s", step, list, wantUntagged)
+		}
+	}
+	change := func(name, body, want string) {
+		t.Helper()
+		if status, response := call(t, d, token, http.MethodPost, operation+name, body); status != http.StatusMultiStatus || strings.TrimSpace(response) != want {
+			t.Errorf("%s %s: HTTP %d %s, want 207 %s", name, body, status, response, want)
+		}
+	}
+	const (
+		port13 = `{"interfaceName":"1:13","interfaceType":"PORT"}`
+		port20 = `{"interfaceName":"1:20","interfaceType":"PORT"}`
+		lag13  = `{"interfaceName":"13","interfaceType":"LAG"}`
+		ok     = `[{"statusCode":200}]`
+	)
+	if status, body := call(t, d, token, http.MethodPost, "/v0/configuration/vrf/GlobalRouter/vlan",
+		`{"id":700,"vlanType":"PORT_MSTP_RSTP","untaggedInterfaces":[`+port13+`,`+port20+`],"taggedInterfaces":[{"interfaceName":"1:14","interfaceType":"PORT"}]}`); status != http.StatusNoContent {
+		t.Fatalf("create VLAN: HTTP %d %s", status, body)
+	}
+	const tagged14 = `[{"interfaceName":"1:14","interfaceType":"PORT"}]`
+	expect("no LAG", `[`+port13+`,`+port20+`]`, tagged14)
+
+	d.SetLACPUp("13", true) // no such LAG yet
+	d.SetLAG(LAG{ID: "13", Mode: "LACP", LACPKey: "13", MemberPorts: []string{"1:13", "1:14"}})
+	d.SetLACPUp("13", false)
+	expect("LACP down", `[`+port13+`,`+port20+`]`, tagged14)
+
+	d.SetLACPUp("13", true)
+	expect("LACP up", `[`+lag13+`,`+port20+`]`, `[`+lag13+`]`)
+	change(":add", `[{"interfaceType":"LAG","interfaceName":"13","tagType":"UNTAG"},{"interfaceType":"PORT","interfaceName":"1:21","tagType":"UNTAG"}]`,
+		`[{"errorMessage":"This MLT is used for link aggregation(LACP)","statusCode":422},{"statusCode":200}]`)
+	change(":remove", `[{"interfaceType":"PORT","interfaceName":"1:21","tagType":"UNTAG"}]`, ok)
+	change(":remove", `[{"interfaceType":"LAG","interfaceName":"13","tagType":"UNTAG"}]`, ok)
+	expect("LAG removed", `[`+port20+`]`, `[`+lag13+`]`)
+	change(":add", `[{"interfaceType":"PORT","interfaceName":"1:13","tagType":"UNTAG"}]`, ok)
+	expect("port added", `[`+port20+`,`+lag13+`]`, `[`+lag13+`]`)
+
+	d.SetLACPUp("13", false)
+	expect("LACP down again", `[`+port20+`,`+port13+`]`, tagged14)
+
+	// A STATIC LAG is a VLAN member itself, whatever SetLACPUp says.
+	d.SetLAG(LAG{ID: "20", MemberPorts: []string{"1:20"}})
+	d.SetLACPUp("20", true)
+	expect("static LAG", `[`+port20+`,`+port13+`]`, tagged14)
+	change(":add", `[{"interfaceType":"LAG","interfaceName":"20","tagType":"TAG"}]`, ok)
+	expect("static LAG added", `[`+port20+`,`+port13+`]`, `[{"interfaceName":"1:14","interfaceType":"PORT"},{"interfaceName":"20","interfaceType":"LAG"}]`)
+
+	// Deleting the LAG ends its LACP: a new LAG with the same ID starts down.
+	d.SetLACPUp("13", true)
+	d.DeleteLAG("13")
+	d.SetLAG(LAG{ID: "13", Mode: "LACP", LACPKey: "13", MemberPorts: []string{"1:13"}})
+	expect("LAG created again", `[`+port20+`,`+port13+`]`, `[{"interfaceName":"1:14","interfaceType":"PORT"},{"interfaceName":"20","interfaceType":"LAG"}]`)
+}

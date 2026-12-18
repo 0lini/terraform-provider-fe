@@ -39,6 +39,10 @@ FEATURES:
 * **New Data Source:** `fe_vlan_state`
 * **New Data Source:** `fe_vlans_state`
 
+BUG FIXES:
+
+* `fe_vlan`: port members of a VLAN that belong to an LACP or VLACP LAG no longer show a permanent difference while LACP is up. The switch then reports them as the LAG; every apply removed that LAG entry and added the ports again, which took the VLAN off the LAG in between. Both forms are now treated as the same membership, also when adopting or importing such a VLAN.
+
 NOTES:
 
 Provider

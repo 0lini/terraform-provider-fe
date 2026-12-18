@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -90,7 +91,7 @@ func (r *vlanResource) Metadata(_ context.Context, req resource.MetadataRequest,
 
 func (r *vlanResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = gen_vlan.VlanResourceSchema(ctx)
-	resp.Schema.MarkdownDescription = "Manages a VLAN and its optional CVLAN I-SID binding. IP addresses are applied during creation; changing them requires replacement. PORT and LAG interface membership is updated in place using VLAN membership add/remove operations. Create reads the device first and adopts an existing VLAN without modifying it; explicitly configured values must match the device configuration, otherwise import the VLAN before changing its settings. I-SID bindings are discovered on every read, including bindings created outside Terraform. The VLAN is created before its I-SID binding; destroy removes the binding before deleting the VLAN, including adopted VLANs and bindings, when SPBM configuration mode is enabled. When spbmConfigMode is false, I-SIDs are managed automatically: explicit binding deletion is skipped and destroy proceeds directly to VLAN deletion. The mode is read before explicit binding deletion; an unreadable or missing mode stops the operation. Changing isid recreates only the binding; changing isid_name renames the I-SID in place. Omitting both I-SID attributes preserves discovered values rather than removing the binding. Import using the numeric VLAN ID. Changes to id, vr_name, vlan_type, stp_name, secondary_id_list, or address_list require replacement."
+	resp.Schema.MarkdownDescription = "Manages a VLAN and its optional CVLAN I-SID binding. IP addresses are applied during creation; changing them requires replacement. PORT and LAG interface membership is updated in place using VLAN membership add/remove operations. Create reads the device first and adopts an existing VLAN without modifying it; explicitly configured values must match the device configuration, otherwise import the VLAN before changing its settings. I-SID bindings are discovered on every read, including bindings created outside Terraform. The VLAN is created before its I-SID binding; destroy removes the binding before deleting the VLAN, including adopted VLANs and bindings, when SPBM configuration mode is enabled. When spbmConfigMode is false, I-SIDs are managed automatically: explicit binding deletion is skipped and destroy proceeds directly to VLAN deletion. The mode is read before explicit binding deletion; an unreadable or missing mode stops the operation. Changing isid recreates only the binding; changing isid_name renames the I-SID in place. Omitting both I-SID attributes preserves discovered values rather than removing the binding. The VLANs of an LACP or VLACP LAG are configured on its member ports (interface_type PORT), not on the LAG. While LACP is up the switch reports these members as the LAG; the provider treats both forms as the same membership. Import using the numeric VLAN ID. Changes to id, vr_name, vlan_type, stp_name, secondary_id_list, or address_list require replacement."
 	resp.Schema.Attributes["isid"] = schema.Int64Attribute{
 		Optional: true, Computed: true,
 		MarkdownDescription: "CVLAN I-SID identifier. Set to -1 to delete the binding without deleting the VLAN. Readback reports -1 when no binding exists. Binding values are 1-15999999; 0 is invalid and 16000000-16777215 are reserved. Positive values require isid_name in configuration or prior state. Discovered even when omitted. Changing a positive value recreates the binding without replacing the VLAN.",
@@ -882,10 +883,17 @@ func (r *vlanResource) read(ctx context.Context, model *vlanResourceModel) error
 		}
 		response["addressList"] = append(addresses, additional...)
 	}
+	lagMembers := r.lacpLagMembers(ctx)
 	for name, prior := range map[string]types.List{"taggedInterfaces": model.TaggedInterfaces, "untaggedInterfaces": model.UntaggedInterfaces} {
 		old, _ := vlanAPIValue(ctx, prior)
 		previous, known := old.([]any)
 		current, present := response[name].([]any)
+		if known && present {
+			if current, err = vlanLacpPortForm(previous, current, lagMembers); err != nil {
+				return err
+			}
+			response[name] = current
+		}
 		if known && present && len(previous) == len(current) {
 			ordered := make([]any, 0, len(current))
 			for _, item := range previous {
@@ -933,6 +941,90 @@ func (r *vlanResource) read(ctx context.Context, model *vlanResourceModel) error
 		return fmt.Errorf("decode VLAN response: %v", diagnostics)
 	}
 	return nil
+}
+
+// vlanLacpPortForm returns the reported VLAN members with the entries of
+// LACP and VLACP LAGs written as the member ports that previous lists.
+//
+// The VLANs of an LACP LAG are configured on its member ports. While LACP is
+// up, the switch reports such members as one LAG entry, and as the ports again
+// when LACP goes down (measured on virtual Fabric Engine 9.4.0.0,
+// lacp_vlan_probe.py in the lab tests). Both forms are the same membership, so
+// the form of previous is kept: Read passes the prior state (or the plan, or
+// the configuration when adopting) as previous and the device answer as
+// reported; the update passes the plan as previous and the state as reported,
+// so that state in the LAG form (after an import) and a plan in the port form
+// send no remove and add.
+//
+// Only a reported LAG entry that previous does not have is replaced, and only
+// by PORT entries that previous has and reported does not. Everything else
+// stays as reported, so real differences still show: a member port that
+// previous does not list is not added, and a port of previous that is neither
+// reported nor a member of a reported LACP LAG stays missing. members returns
+// the member ports of an LACP or VLACP LAG and nothing for any other LAG; it
+// is called only when both a new LAG entry and a missing port exist.
+func vlanLacpPortForm(previous, reported []any, members func(lagID string) ([]string, error)) ([]any, error) {
+	contains := func(list []any, wanted any) bool {
+		return slices.ContainsFunc(list, func(item any) bool { return reflect.DeepEqual(item, wanted) })
+	}
+	var missing []map[string]any
+	for _, item := range previous {
+		if entry, ok := item.(map[string]any); ok && entry["interfaceType"] == "PORT" && !contains(reported, item) {
+			missing = append(missing, entry)
+		}
+	}
+	result := make([]any, 0, len(reported))
+	for _, item := range reported {
+		entry, _ := item.(map[string]any)
+		lagID, _ := entry["interfaceName"].(string)
+		if len(missing) == 0 || entry["interfaceType"] != "LAG" || lagID == "" || contains(previous, item) {
+			result = append(result, item)
+			continue
+		}
+		ports, err := members(lagID)
+		if err != nil {
+			return nil, err
+		}
+		var remaining []map[string]any
+		for _, port := range missing {
+			if name, _ := port["interfaceName"].(string); slices.Contains(ports, name) {
+				result = append(result, port)
+			} else {
+				remaining = append(remaining, port)
+			}
+		}
+		if len(remaining) == len(missing) {
+			result = append(result, item)
+		}
+		missing = remaining
+	}
+	return result, nil
+}
+
+// lacpLagMembers returns the lookup vlanLacpPortForm needs: the member ports
+// of a LAG whose mode is LACP or VLACP, and nothing for a STATIC LAG or a LAG
+// that does not exist. Each LAG is read once.
+func (r *vlanResource) lacpLagMembers(ctx context.Context) func(string) ([]string, error) {
+	known := map[string][]string{}
+	return func(lagID string) ([]string, error) {
+		if ports, found := known[lagID]; found {
+			return ports, nil
+		}
+		var lag struct {
+			Mode        string   `json:"mode"`
+			MemberPorts []string `json:"memberPorts"`
+		}
+		err := r.client.Do(ctx, http.MethodGet, "/v0/configuration/lag/"+url.PathEscape(lagID), nil, &lag)
+		if err != nil && !client.NotFound(err) {
+			return nil, fmt.Errorf("read LAG %s of the VLAN members: %v", lagID, err)
+		}
+		var ports []string
+		if err == nil && (lag.Mode == "LACP" || lag.Mode == "VLACP") {
+			ports = lag.MemberPorts
+		}
+		known[lagID] = ports
+		return ports, nil
+	}
 }
 
 func validateVlanAdoption(ctx context.Context, configured, actual attr.Value, attributePath path.Path) diag.Diagnostics {
@@ -1002,7 +1094,10 @@ func (r *vlanResource) Create(ctx context.Context, req resource.CreateRequest, r
 	if resp.Diagnostics.HasError() || !r.configured(&resp.Diagnostics) {
 		return
 	}
-	existing := vlanResourceModel{Id: model.Id, AddressList: config.AddressList}
+	// The configured interface lists are the prior value of this read, so that
+	// members of an LACP LAG that the switch reports as the LAG match the
+	// configured ports (see vlanLacpPortForm).
+	existing := vlanResourceModel{Id: model.Id, AddressList: config.AddressList, TaggedInterfaces: config.TaggedInterfaces, UntaggedInterfaces: config.UntaggedInterfaces}
 	if err := r.read(ctx, &existing); err == nil {
 		var configured, actual types.Object
 		resp.Diagnostics.Append(req.Config.Get(ctx, &configured)...)
@@ -1252,6 +1347,7 @@ func (r *vlanResource) update(ctx context.Context, state, plan, config *vlanReso
 
 func (r *vlanResource) updateVlanInterfaces(ctx context.Context, state, plan *vlanResourceModel) error {
 	var removed, added []map[string]any
+	lagMembers := r.lacpLagMembers(ctx)
 	for _, group := range []struct {
 		tagType        string
 		previous, next types.List
@@ -1275,6 +1371,13 @@ func (r *vlanResource) updateVlanInterfaces(ctx context.Context, state, plan *vl
 		}
 		oldInterfaces, _ := previous.([]any)
 		newInterfaces, _ := next.([]any)
+		// State that has an LACP LAG where the plan has its member ports is the
+		// same membership (the state of an import while LACP is up, for
+		// example). Removing the LAG entry would take the VLAN off the LAG
+		// until the ports are added again, so compare in the form of the plan.
+		if oldInterfaces, err = vlanLacpPortForm(newInterfaces, oldInterfaces, lagMembers); err != nil {
+			return err
+		}
 		for _, change := range []struct {
 			from, to []any
 			payload  *[]map[string]any

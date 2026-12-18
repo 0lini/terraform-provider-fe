@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -2824,6 +2825,327 @@ func TestVlanISIDReadExternalBinding(t *testing.T) {
 			}
 			if actual.Isid.IsNull() || actual.Isid.ValueInt64() != test.wantISID || (test.wantISID == -1 && !actual.IsidName.IsNull()) {
 				t.Fatalf("unexpected binding: %s %s", actual.Isid, actual.IsidName)
+			}
+		})
+	}
+}
+
+func TestVlanLacpPortForm(t *testing.T) {
+	port := func(name string) any { return map[string]any{"interfaceType": "PORT", "interfaceName": name} }
+	lag := func(name string) any { return map[string]any{"interfaceType": "LAG", "interfaceName": name} }
+	// LAG 13 and 14 are LACP LAGs, every other LAG is STATIC or missing.
+	lags := map[string][]string{"13": {"1:13", "1:14"}, "14": {"1:15"}}
+	for _, test := range []struct {
+		name               string
+		previous, reported []any
+		want               []any
+		wantLookups        []string
+	}{
+		{name: "same ports", previous: []any{port("1:13")}, reported: []any{port("1:13")}, want: []any{port("1:13")}},
+		{name: "LACP up", previous: []any{port("1:13")}, reported: []any{lag("13")}, want: []any{port("1:13")}, wantLookups: []string{"13"}},
+		{name: "previous order", previous: []any{port("1:14"), port("1:1"), port("1:13")}, reported: []any{port("1:1"), lag("13")}, want: []any{port("1:1"), port("1:14"), port("1:13")}, wantLookups: []string{"13"}},
+		{name: "two LAGs", previous: []any{port("1:15"), port("1:13")}, reported: []any{lag("13"), lag("14")}, want: []any{port("1:13"), port("1:15")}, wantLookups: []string{"13", "14"}},
+		{name: "LAG in previous stays", previous: []any{lag("13"), port("1:2")}, reported: []any{lag("13")}, want: []any{lag("13")}},
+		{name: "no previous port missing", previous: []any{port("1:1")}, reported: []any{port("1:1"), lag("13")}, want: []any{port("1:1"), lag("13")}},
+		{name: "no LAG reported", previous: []any{port("1:13")}, reported: []any{}, want: []any{}},
+		{name: "empty previous", previous: []any{}, reported: []any{lag("13")}, want: []any{lag("13")}},
+		{name: "static LAG", previous: []any{port("1:20")}, reported: []any{lag("20")}, want: []any{lag("20")}, wantLookups: []string{"20"}},
+		{name: "member not in previous is not invented", previous: []any{port("1:13")}, reported: []any{lag("13")}, want: []any{port("1:13")}, wantLookups: []string{"13"}},
+		{name: "port of no LAG stays missing", previous: []any{port("1:13"), port("1:2")}, reported: []any{lag("13")}, want: []any{port("1:13")}, wantLookups: []string{"13"}},
+		{name: "LAG without a previous member stays", previous: []any{port("1:2")}, reported: []any{lag("13")}, want: []any{lag("13")}, wantLookups: []string{"13"}},
+		{name: "extra port stays", previous: []any{port("1:13")}, reported: []any{lag("13"), port("1:20")}, want: []any{port("1:13"), port("1:20")}, wantLookups: []string{"13"}},
+		{name: "no lookup once every port is found", previous: []any{port("1:13")}, reported: []any{lag("13"), lag("14")}, want: []any{port("1:13"), lag("14")}, wantLookups: []string{"13"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var lookups []string
+			got, err := vlanLacpPortForm(test.previous, test.reported, func(id string) ([]string, error) {
+				lookups = append(lookups, id)
+				return lags[id], nil
+			})
+			if err != nil || !reflect.DeepEqual(got, test.want) || !reflect.DeepEqual(lookups, test.wantLookups) {
+				t.Fatalf("got %v with lookups %v, want %v with lookups %v; error = %v", got, lookups, test.want, test.wantLookups, err)
+			}
+		})
+	}
+	if _, err := vlanLacpPortForm([]any{port("1:13")}, []any{lag("13")}, func(string) ([]string, error) { return nil, fmt.Errorf("lookup failed") }); err == nil {
+		t.Fatal("a failed LAG lookup must be returned")
+	}
+}
+
+// vlanLacpTestServer is a device with VLAN 100 and its interface lists, LACP
+// LAG 13 (1:13, 1:14), VLACP LAG 14 (1:15) and STATIC LAG 20 (1:20). LAG 50
+// cannot be read. It records the requests and answers membership operations.
+func vlanLacpTestServer(t *testing.T, vlan map[string]any, requests *[]string) *httptest.Server {
+	t.Helper()
+	lags := map[string]string{
+		"13": `{"mode":"LACP","memberPorts":["1:13","1:14"]}`,
+		"14": `{"mode":"VLACP","memberPorts":["1:15"]}`,
+		"20": `{"mode":"STATIC","memberPorts":["1:20"]}`,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		*requests = append(*requests, request.Method+" "+request.URL.Path)
+		lagID, isLag := strings.CutPrefix(request.URL.Path, "/v0/configuration/lag/")
+		switch {
+		case request.URL.Path == vlanISIDBasePath:
+			_, _ = response.Write([]byte(`{"cvlan":[]}`))
+		case isLag && lagID == "50":
+			response.WriteHeader(http.StatusInternalServerError)
+		case isLag && lags[lagID] == "":
+			response.WriteHeader(http.StatusNotFound)
+		case isLag:
+			_, _ = response.Write([]byte(lags[lagID]))
+		case request.Method == http.MethodPost:
+			var payload []any
+			if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+				t.Error(err)
+			}
+			*requests = append(*requests, fmt.Sprint(payload))
+			results := make([]map[string]any, len(payload))
+			for index := range results {
+				results[index] = map[string]any{"statusCode": http.StatusOK}
+			}
+			response.WriteHeader(http.StatusMultiStatus)
+			if err := json.NewEncoder(response).Encode(results); err != nil {
+				t.Error(err)
+			}
+		default:
+			device := map[string]any{"id": 100, "vrName": "GlobalRouter"}
+			for name, value := range vlan {
+				device[name] = value
+			}
+			if err := json.NewEncoder(response).Encode(device); err != nil {
+				t.Error(err)
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestVlanReadLacpLagMembers(t *testing.T) {
+	entry := func(kind, name string) any { return map[string]any{"interface_type": kind, "interface_name": name} }
+	reported := func(kind, name string) any { return map[string]any{"interfaceType": kind, "interfaceName": name} }
+	const vlanGet, isidGet, lagGet = "GET /v0/configuration/vlan/100", "GET " + vlanISIDBasePath, "GET /v0/configuration/lag/"
+	for _, test := range []struct {
+		name                       string
+		prior                      map[string]any
+		tagged, untagged           []any
+		wantTagged, wantUntagged   []any
+		wantRequests               []string
+		wantError, anyRequestOrder bool
+	}{
+		{
+			name:     "ports without LAG make no extra request",
+			prior:    map[string]any{"tagged_interfaces": []any{entry("PORT", "1:1")}, "untagged_interfaces": []any{entry("PORT", "1:2")}},
+			tagged:   []any{reported("PORT", "1:1")},
+			untagged: []any{reported("PORT", "1:2")}, wantTagged: []any{reported("PORT", "1:1")}, wantUntagged: []any{reported("PORT", "1:2")},
+			wantRequests: []string{vlanGet, isidGet},
+		},
+		{
+			name:     "LAG of the prior value makes no extra request",
+			prior:    map[string]any{"tagged_interfaces": []any{entry("LAG", "13")}, "untagged_interfaces": []any{entry("LAG", "20")}},
+			tagged:   []any{reported("LAG", "13")},
+			untagged: []any{reported("LAG", "20")}, wantTagged: []any{reported("LAG", "13")}, wantUntagged: []any{reported("LAG", "20")},
+			wantRequests: []string{vlanGet, isidGet},
+		},
+		{
+			name:     "no prior value makes no extra request",
+			prior:    map[string]any{},
+			tagged:   []any{reported("LAG", "13")},
+			untagged: []any{reported("LAG", "14")}, wantTagged: []any{reported("LAG", "13")}, wantUntagged: []any{reported("LAG", "14")},
+			wantRequests: []string{vlanGet, isidGet},
+		},
+		{
+			name:     "new LAG without a missing port makes no extra request",
+			prior:    map[string]any{"tagged_interfaces": []any{entry("PORT", "1:1")}, "untagged_interfaces": []any{}},
+			tagged:   []any{reported("PORT", "1:1"), reported("LAG", "13")},
+			untagged: []any{reported("LAG", "14")}, wantTagged: []any{reported("PORT", "1:1"), reported("LAG", "13")}, wantUntagged: []any{reported("LAG", "14")},
+			wantRequests: []string{vlanGet, isidGet},
+		},
+		{
+			name:       "LACP and VLACP up in both lists",
+			prior:      map[string]any{"tagged_interfaces": []any{entry("PORT", "1:14"), entry("PORT", "1:1"), entry("PORT", "1:13")}, "untagged_interfaces": []any{entry("PORT", "1:15")}},
+			tagged:     []any{reported("PORT", "1:1"), reported("LAG", "13")},
+			untagged:   []any{reported("LAG", "14")},
+			wantTagged: []any{reported("PORT", "1:14"), reported("PORT", "1:1"), reported("PORT", "1:13")}, wantUntagged: []any{reported("PORT", "1:15")},
+			wantRequests: []string{vlanGet, lagGet + "13", lagGet + "14", isidGet}, anyRequestOrder: true,
+		},
+		{
+			name:       "one LAG in both lists is read once",
+			prior:      map[string]any{"tagged_interfaces": []any{entry("PORT", "1:13")}, "untagged_interfaces": []any{entry("PORT", "1:14")}},
+			tagged:     []any{reported("LAG", "13")},
+			untagged:   []any{reported("LAG", "13")},
+			wantTagged: []any{reported("PORT", "1:13")}, wantUntagged: []any{reported("PORT", "1:14")},
+			wantRequests: []string{vlanGet, lagGet + "13", isidGet},
+		},
+		{
+			name:       "static and missing LAGs are not replaced",
+			prior:      map[string]any{"tagged_interfaces": []any{entry("PORT", "1:20")}, "untagged_interfaces": []any{entry("PORT", "1:30")}},
+			tagged:     []any{reported("LAG", "20")},
+			untagged:   []any{reported("LAG", "30")},
+			wantTagged: []any{reported("LAG", "20")}, wantUntagged: []any{reported("LAG", "30")},
+			wantRequests: []string{vlanGet, lagGet + "20", lagGet + "30", isidGet}, anyRequestOrder: true,
+		},
+		{
+			name:       "differences stay visible",
+			prior:      map[string]any{"tagged_interfaces": []any{entry("PORT", "1:13"), entry("PORT", "1:2")}, "untagged_interfaces": []any{entry("PORT", "1:15")}},
+			tagged:     []any{reported("LAG", "13")},
+			untagged:   []any{reported("LAG", "14"), reported("PORT", "1:3")},
+			wantTagged: []any{reported("PORT", "1:13")}, wantUntagged: []any{reported("PORT", "1:15"), reported("PORT", "1:3")},
+			wantRequests: []string{vlanGet, lagGet + "13", lagGet + "14", isidGet}, anyRequestOrder: true,
+		},
+		{
+			name:         "LAG that cannot be read",
+			prior:        map[string]any{"tagged_interfaces": []any{entry("PORT", "1:13")}},
+			tagged:       []any{reported("LAG", "50")},
+			wantRequests: []string{vlanGet, lagGet + "50"}, wantError: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests []string
+			vlan := map[string]any{}
+			if test.tagged != nil {
+				vlan["taggedInterfaces"] = test.tagged
+			}
+			if test.untagged != nil {
+				vlan["untaggedInterfaces"] = test.untagged
+			}
+			server := vlanLacpTestServer(t, vlan, &requests)
+			test.prior["id"] = 100
+			model := vlanTestModel(t, test.prior)
+			err := (&vlanResource{client: client.New(server.URL, "", "", false)}).read(context.Background(), &model)
+			if test.anyRequestOrder { // the two lists are read in no fixed order
+				slices.Sort(requests)
+				slices.Sort(test.wantRequests)
+			}
+			if (err != nil) != test.wantError || !reflect.DeepEqual(requests, test.wantRequests) {
+				t.Fatalf("requests = %v, want %v; error = %v", requests, test.wantRequests, err)
+			}
+			if test.wantError {
+				return
+			}
+			for name, list := range map[string]types.List{"tagged": model.TaggedInterfaces, "untagged": model.UntaggedInterfaces} {
+				want := test.wantTagged
+				if name == "untagged" {
+					want = test.wantUntagged
+				}
+				if got, err := vlanAPIValue(context.Background(), list); err != nil || !reflect.DeepEqual(got, any(want)) {
+					t.Errorf("%s interfaces = %v, want %v; error = %v", name, got, want, err)
+				}
+			}
+		})
+	}
+}
+
+// TestVlanUpdateLacpLagMembers checks that state in the LAG form and a plan
+// in the port form are the same membership: nothing is removed or added.
+func TestVlanUpdateLacpLagMembers(t *testing.T) {
+	entry := func(kind, name string) any { return map[string]any{"interface_type": kind, "interface_name": name} }
+	const lagGet, remove, add = "GET /v0/configuration/lag/", "POST /v0/operation/vlan/100/interfaces/:remove", "POST /v0/operation/vlan/100/interfaces/:add"
+	payload := func(kind, name, tag string) string {
+		return fmt.Sprint([]any{map[string]any{"interfaceType": kind, "interfaceName": name, "tagType": tag}})
+	}
+	for _, test := range []struct {
+		name         string
+		state, plan  map[string]any
+		wantRequests []string
+		wantError    bool
+	}{
+		{
+			name:         "LAG form to port form",
+			state:        map[string]any{"untagged_interfaces": []any{entry("LAG", "13")}, "tagged_interfaces": []any{entry("LAG", "14")}},
+			plan:         map[string]any{"untagged_interfaces": []any{entry("PORT", "1:14"), entry("PORT", "1:13")}, "tagged_interfaces": []any{entry("PORT", "1:15")}},
+			wantRequests: []string{lagGet + "14", lagGet + "13"},
+		},
+		{
+			name:         "LAG form to one of its ports",
+			state:        map[string]any{"untagged_interfaces": []any{entry("LAG", "13")}},
+			plan:         map[string]any{"untagged_interfaces": []any{entry("PORT", "1:13")}},
+			wantRequests: []string{lagGet + "13"},
+		},
+		{
+			name:         "another port is added",
+			state:        map[string]any{"untagged_interfaces": []any{entry("LAG", "13")}},
+			plan:         map[string]any{"untagged_interfaces": []any{entry("PORT", "1:13"), entry("PORT", "1:2")}},
+			wantRequests: []string{lagGet + "13", add, payload("PORT", "1:2", "UNTAG")},
+		},
+		{
+			name:         "LAG replaced by a port that is not its member",
+			state:        map[string]any{"untagged_interfaces": []any{entry("LAG", "13")}},
+			plan:         map[string]any{"untagged_interfaces": []any{entry("PORT", "1:2")}},
+			wantRequests: []string{lagGet + "13", remove, payload("LAG", "13", "UNTAG"), add, payload("PORT", "1:2", "UNTAG")},
+		},
+		{
+			name:         "static LAG replaced by its port",
+			state:        map[string]any{"untagged_interfaces": []any{entry("LAG", "20")}},
+			plan:         map[string]any{"untagged_interfaces": []any{entry("PORT", "1:20")}},
+			wantRequests: []string{lagGet + "20", remove, payload("LAG", "20", "UNTAG"), add, payload("PORT", "1:20", "UNTAG")},
+		},
+		{
+			name:         "LAG removed makes no extra request",
+			state:        map[string]any{"untagged_interfaces": []any{entry("LAG", "13"), entry("PORT", "1:2")}},
+			plan:         map[string]any{"untagged_interfaces": []any{entry("PORT", "1:2")}},
+			wantRequests: []string{remove, payload("LAG", "13", "UNTAG")},
+		},
+		{
+			name:         "LAG that cannot be read stops the update",
+			state:        map[string]any{"untagged_interfaces": []any{entry("LAG", "50")}},
+			plan:         map[string]any{"untagged_interfaces": []any{entry("PORT", "1:13")}},
+			wantRequests: []string{lagGet + "50"}, wantError: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests []string
+			server := vlanLacpTestServer(t, nil, &requests)
+			test.state["id"], test.plan["id"] = 100, 100
+			state, plan := vlanTestModel(t, test.state), vlanTestModel(t, test.plan)
+			err := (&vlanResource{client: client.New(server.URL, "", "", false)}).update(context.Background(), &state, &plan, &plan)
+			if (err != nil) != test.wantError || !reflect.DeepEqual(requests, test.wantRequests) {
+				t.Fatalf("requests = %v, want %v; error = %v", requests, test.wantRequests, err)
+			}
+		})
+	}
+}
+
+// TestVlanCreateAdoptsLacpLagMembers checks that an existing VLAN whose
+// configured ports the switch reports as their LACP LAG is adopted.
+func TestVlanCreateAdoptsLacpLagMembers(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		ports     []string
+		wantError bool
+	}{
+		{name: "members", ports: []string{"1:14", "1:13"}},
+		{name: "another port", ports: []string{"1:13", "1:2"}, wantError: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests []string
+			server := vlanLacpTestServer(t, map[string]any{"untaggedInterfaces": []any{map[string]any{"interfaceType": "LAG", "interfaceName": "13"}}}, &requests)
+			ctx := context.Background()
+			schema := vlanTestSchema()
+			configured := []any{}
+			for _, port := range test.ports {
+				configured = append(configured, map[string]any{"interface_type": "PORT", "interface_name": port})
+			}
+			raw := vlanTestRaw(t, schema.Type(), map[string]any{"id": 100, "untagged_interfaces": configured})
+			response := resource.CreateResponse{State: tfsdk.State{Schema: schema, Raw: tftypes.NewValue(schema.Type().TerraformType(ctx), nil)}}
+			instance := &vlanResource{client: client.New(server.URL, "", "", false)}
+			instance.Create(ctx, resource.CreateRequest{Config: tfsdk.Config{Schema: schema, Raw: raw}, Plan: tfsdk.Plan{Schema: schema, Raw: raw}}, &response)
+			if want := []string{"GET /v0/configuration/vlan/100", "GET /v0/configuration/lag/13", "GET " + vlanISIDBasePath}; !reflect.DeepEqual(requests, want) {
+				t.Fatalf("requests = %v, want %v", requests, want)
+			}
+			if response.Diagnostics.HasError() != test.wantError {
+				t.Fatalf("diagnostics = %v, want error %t", response.Diagnostics, test.wantError)
+			}
+			if test.wantError {
+				return
+			}
+			var state vlanResourceModel
+			if diagnostics := response.State.Get(ctx, &state); diagnostics.HasError() {
+				t.Fatal(diagnostics)
+			}
+			if got, want := state.UntaggedInterfaces, vlanTestModel(t, map[string]any{"id": 100, "untagged_interfaces": configured}).UntaggedInterfaces; !got.Equal(want) {
+				t.Fatalf("untagged_interfaces = %s, want %s", got, want)
 			}
 		})
 	}
