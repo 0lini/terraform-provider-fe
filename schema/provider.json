@@ -1026,6 +1026,138 @@
         "computed": true
       }
     },
+    "fe_macsec": {
+      "connectivity_associations": {
+        "type": "nested list",
+        "computed": true
+      },
+      "connectivity_associations.key": {
+        "type": "nested single",
+        "computed": true
+      },
+      "connectivity_associations.key.encrypted": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "connectivity_associations.key.parity": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "connectivity_associations.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "connectivity_associations.ports": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "mka_profiles": {
+        "type": "nested list",
+        "computed": true
+      },
+      "mka_profiles.cipher_suite": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "mka_profiles.id": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "mka_profiles.include_sci_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "mka_profiles.name": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "mka_profiles.offset_value": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "mka_profiles.ports": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      },
+      "mka_profiles.replay_protect_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "mka_profiles.replay_protect_window": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ports": {
+        "type": "nested list",
+        "computed": true
+      },
+      "ports.actor_priority": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "ports.cipher_suite": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ports.connectivity_association": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ports.enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ports.encryption_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ports.macsec_type": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ports.mka_enabled": {
+        "type": "tftypes.Bool",
+        "computed": true
+      },
+      "ports.mka_profile": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ports.offset_value": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "ports.port": {
+        "type": "tftypes.String",
+        "computed": true
+      }
+    },
+    "fe_macsec_ports_state": {
+      "macsec_ports_state": {
+        "type": "nested set",
+        "computed": true
+      },
+      "macsec_ports_state.port": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "macsec_ports_state.rx_sc_ok_pkts": {
+        "type": "tftypes.Number",
+        "computed": true
+      },
+      "macsec_ports_state.status": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "macsec_ports_state.tx_sc_encrypted_pkts": {
+        "type": "tftypes.Number",
+        "computed": true
+      }
+    },
     "fe_openapi_state": {
       "application_version": {
         "type": "tftypes.String",
@@ -2124,6 +2256,125 @@
       "origin": {
         "type": "tftypes.String",
         "computed": true
+      }
+    },
+    "fe_macsec_connectivity_association": {
+      "key": {
+        "type": "nested single",
+        "required": true
+      },
+      "key.encrypted": {
+        "type": "tftypes.Bool",
+        "optional": true
+      },
+      "key.parity": {
+        "type": "tftypes.String",
+        "optional": true
+      },
+      "key.value": {
+        "type": "tftypes.String",
+        "required": true,
+        "sensitive": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "ports": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      }
+    },
+    "fe_macsec_global_settings": {
+      "enabled": {
+        "type": "tftypes.Bool",
+        "required": true
+      }
+    },
+    "fe_macsec_mka_profile": {
+      "cipher_suite": {
+        "type": "tftypes.String",
+        "computed": true
+      },
+      "id": {
+        "type": "tftypes.Number",
+        "required": true
+      },
+      "include_sci_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "name": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "offset_value": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "ports": {
+        "type": "tftypes.List[tftypes.String]",
+        "computed": true
+      },
+      "replay_protect_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "replay_protect_window": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      }
+    },
+    "fe_macsec_port": {
+      "actor_priority": {
+        "type": "tftypes.Number",
+        "optional": true,
+        "computed": true
+      },
+      "cipher_suite": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "connectivity_association": {
+        "type": "tftypes.String",
+        "optional": true
+      },
+      "enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "encryption_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "macsec_type": {
+        "type": "tftypes.String",
+        "required": true
+      },
+      "mka_enabled": {
+        "type": "tftypes.Bool",
+        "optional": true,
+        "computed": true
+      },
+      "mka_profile": {
+        "type": "tftypes.String",
+        "optional": true
+      },
+      "offset_value": {
+        "type": "tftypes.String",
+        "optional": true,
+        "computed": true
+      },
+      "port": {
+        "type": "tftypes.String",
+        "required": true
       }
     },
     "fe_spbm_global_settings": {

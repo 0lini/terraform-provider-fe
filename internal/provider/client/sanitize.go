@@ -16,6 +16,11 @@
 //     which characters the password holds. In the token exchange's answer the
 //     text is withheld instead of masked, for the same reason.
 //
+//   - The secrets of one request (WithSecrets), in everything that request
+//     returns or logs: a value the request carries, such as a pre-shared key,
+//     that the device may quote when it refuses it. They are looked for only
+//     in that request's answer, for the reason given for the password.
+//
 // How sanitize works, in short: it looks for the secrets in the text as
 // written AND in every decoded reading of the text (percent-escapes, JSON
 // escapes, "+" as a space, layered). Every match is mapped back to the byte
@@ -152,15 +157,44 @@ func (c *Client) heldTokens() []string {
 	return slices.Clone(c.tokens)
 }
 
+// requestSecretsKey is the context key of WithSecrets.
+type requestSecretsKey struct{}
+
+// WithSecrets returns a context for requests that carry the given secret
+// values in their body (for example a pre-shared key). A device may quote a
+// value it refuses in its error message, so every error such a request
+// returns, and the response body it logs, has these values replaced with
+// "***" in every spelling, like the tokens. Empty values are ignored.
+//
+// Pass the context only to the requests that concern the secret. A short
+// value matches ordinary text too ("1" in "HTTP 422"); the message is then
+// harder to read, never less safe.
+func WithSecrets(ctx context.Context, secrets ...string) context.Context {
+	all := slices.Clone(requestSecrets(ctx))
+	for _, secret := range secrets {
+		if secret != "" && !slices.Contains(all, secret) {
+			all = append(all, secret)
+		}
+	}
+	return context.WithValue(ctx, requestSecretsKey{}, all)
+}
+
+// requestSecrets returns the secrets WithSecrets attached to ctx.
+func requestSecrets(ctx context.Context) []string {
+	secrets, _ := ctx.Value(requestSecretsKey{}).([]string)
+	return secrets
+}
+
 // scrub makes an error body safe to show. The body is treated as plain text:
 // JSON string escapes and number digits are found in the raw text and its
 // decoded readings, so there is no separate JSON pass to keep in sync. login
-// says the body answers the token exchange (see loginText).
-func (c *Client) scrub(raw []byte, login bool) string {
+// says the body answers the token exchange (see loginText). extra are the
+// secrets of the request (WithSecrets).
+func (c *Client) scrub(raw []byte, login bool, extra ...string) string {
 	if login {
 		return c.loginText(string(raw))
 	}
-	return c.sanitize(string(raw))
+	return c.sanitize(string(raw), extra...)
 }
 
 // passwordWithheld replaces text from the token exchange's answer that holds
@@ -584,7 +618,8 @@ func maskSpans(text string, forms []string) (spans []span, ok bool) {
 }
 
 // sanitize makes arbitrary text safe to show: every occurrence of any token
-// this client has held is replaced with "***", however the text spells it, and
+// this client has held, and of any extra secret (the secrets of one request,
+// see WithSecrets), is replaced with "***", however the text spells it, and
 // the result is bounded in length. The password is not looked for (see the file
 // comment and loginText).
 //
@@ -594,8 +629,8 @@ func maskSpans(text string, forms []string) (spans []span, ok bool) {
 // that, and only the first maxErrorBody bytes of the result are ever shown.
 // For very long text, only the start is examined, with enough extra room that
 // any match beginning in the part that is kept can finish.
-func (c *Client) sanitize(text string) string {
-	forms := secretForms(c.heldTokens())
+func (c *Client) sanitize(text string, extra ...string) string {
+	forms := secretForms(append(c.heldTokens(), extra...))
 	text, limit, cut := sanitizeWindow(text, forms)
 
 	spans, ok := maskSpans(text, forms)
@@ -636,12 +671,13 @@ func (e *sanitizedError) Unwrap() error { return e.err }
 
 // egress is the single exit for errors leaving the client. It returns err with
 // a sanitized message, whatever produced it (API error, transport error,
-// decoding failure, login failure).
-func (c *Client) egress(err error) error {
+// decoding failure, login failure). extra are the secrets of the request
+// (WithSecrets).
+func (c *Client) egress(err error, extra ...string) error {
 	if err == nil {
 		return nil
 	}
-	return &sanitizedError{msg: c.sanitize(err.Error()), err: err}
+	return &sanitizedError{msg: c.sanitize(err.Error(), extra...), err: err}
 }
 
 // transportError wraps a failure from the HTTP transport.

@@ -1,0 +1,95 @@
+# Copyright (c) Extreme Networks, Inc.
+# SPDX-License-Identifier: MPL-2.0
+
+# Requires a modified OpenAPI input: tfplugingen-openapi cannot map the allOf
+# compositions of the MACsec schemas, the anyOf of two integer ranges in
+# MacsecMKAProfileUpdate_replayProtectWindow, or the anyOf with discriminator
+# of the per-port settings. See "MACsec" in README.md for the exact edits.
+#
+# The macsec_port resource is not generated: its body is one of two shapes
+# selected by macsecType, which the generator cannot express. Its schema is
+# handwritten in internal/provider/macsec/macsec_port_resource.go.
+
+provider:
+  name: fe
+
+resources:
+  macsec_global_settings:
+    create:
+      path: /v0/configuration/macsec/global
+      method: PATCH
+    read:
+      path: /v0/configuration/macsec
+      method: GET
+    update:
+      path: /v0/configuration/macsec/global
+      method: PATCH
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - connectivityAssociations
+      - mkaProfiles
+      - ports
+
+  # No update: the device has no PATCH or PUT for a connectivity association.
+  macsec_connectivity_association:
+    create:
+      path: /v0/configuration/macsec/connectivity-associations
+      method: POST
+    read:
+      path: /v0/configuration/macsec/connectivity-associations/{connectivity_association_name}
+      method: GET
+    delete:
+      path: /v0/configuration/macsec/connectivity-associations/{connectivity_association_name}
+      method: DELETE
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      attributes:
+        aliases:
+          connectivity_association_name: name
+
+  macsec_mka_profile:
+    create:
+      path: /v0/configuration/macsec/mka/profiles
+      method: POST
+    read:
+      path: /v0/configuration/macsec/mka/profiles/{profile_id}
+      method: GET
+    update:
+      path: /v0/configuration/macsec/mka/profiles/{profile_id}
+      method: PATCH
+    delete:
+      path: /v0/configuration/macsec/mka/profiles/{profile_id}
+      method: DELETE
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      attributes:
+        aliases:
+          profile_id: id
+
+data_sources:
+  # Whole MACsec configuration. The key values are left out: a data source
+  # must not copy secrets into state.
+  macsec:
+    read:
+      path: /v0/configuration/macsec
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl
+      - connectivityAssociations.key.value
+
+  macsec_ports_state:
+    read:
+      path: /v0/state/macsec/ports
+      method: GET
+    schema:
+      ignores:
+      - debug
+      - debugLvl

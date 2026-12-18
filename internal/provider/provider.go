@@ -28,6 +28,7 @@ import (
 	"terraform-provider-fe/internal/provider/client"
 	"terraform-provider-fe/internal/provider/ethernet"
 	"terraform-provider-fe/internal/provider/lag"
+	"terraform-provider-fe/internal/provider/macsec"
 	"terraform-provider-fe/internal/provider/misc"
 	"terraform-provider-fe/internal/provider/spbm"
 	"terraform-provider-fe/internal/provider/vlan"
@@ -307,6 +308,10 @@ func (p *fabricEngineProvider) Resources(_ context.Context) []func() resource.Re
 		spbm.NewSpbmInstanceResource,
 		spbm.NewIsisGlobalSettingsResource,
 		lag.NewLagResource,
+		macsec.NewMacsecGlobalSettingsResource,
+		macsec.NewMacsecConnectivityAssociationResource,
+		macsec.NewMacsecMkaProfileResource,
+		macsec.NewMacsecPortResource,
 		vlan.NewVlanResource,
 		ethernet.NewEthernetInterfaceResource,
 		ethernet.NewEthernetPortGlobalResource,
@@ -327,6 +332,8 @@ func (p *fabricEngineProvider) DataSources(_ context.Context) []func() datasourc
 		lag.NewLagsDataSource,
 		lag.NewLagStateDataSource,
 		lag.NewLagStatesDataSource,
+		macsec.NewMacsecDataSource,
+		macsec.NewMacsecPortsStateDataSource,
 		vlan.NewVlanDataSource,
 		vlan.NewVlansDataSource,
 		vlan.NewVlanStateDataSource,

@@ -10,7 +10,9 @@
 // already documents, and checks on a real switch recorded in
 // Implementation/Device_check_results.md ("device check" below: VOSS 9.4.2,
 // 7520-48XT-6C); each rule names its source. Behaviour none of them documents
-// is left out rather than guessed. The fake is deliberately stricter than the
+// is left out rather than guessed, with one exception: MACsec (macsec.go),
+// where no licensed switch was available and the licensed behaviour is
+// assumed and marked as such. The fake is deliberately stricter than the
 // specification in one way: request fields it does not know are rejected with
 // HTTP 400, so a wrong field name in the provider fails a test.
 package fakedevice
@@ -96,8 +98,19 @@ type Device struct {
 	portVLANs     map[string][]int64
 	portGlobal    map[string]any
 	linkFlap      map[string]any
-	faults        []fault
-	version       string
+	// The zero value of both flags is the default: licensed, enabled.
+	macsecUnlicensed bool
+	macsecDisabled   bool
+	// Test switches for answers nobody has seen, see macsec.go.
+	macsecEchoKey       bool
+	macsecClearKeys     bool
+	macsecKeepOnDisable bool
+	macsecAssociations  map[string]*macsecAssociation
+	macsecProfiles      map[int64]map[string]any
+	macsecPorts         map[string]map[string]any
+	macsecStates        map[string]macsecPortState
+	faults              []fault
+	version             string
 }
 
 type fault struct {
@@ -126,10 +139,16 @@ func New(t testing.TB) *Device {
 		portVLANs:     map[string][]int64{},
 		portGlobal:    PortGlobalDefaults(),
 		linkFlap:      LinkFlapDefaults(),
+
+		macsecAssociations: map[string]*macsecAssociation{},
+		macsecProfiles:     map[int64]map[string]any{},
+		macsecPorts:        map[string]map[string]any{},
+		macsecStates:       map[string]macsecPortState{},
 	}
 	for port := 1; port <= 48; port++ {
 		d.ports["1:"+strconv.Itoa(port)] = AutosensePortDefaults()
 		d.ethernetPorts["1:"+strconv.Itoa(port)] = EthernetPortDefaults()
+		d.macsecPorts["1:"+strconv.Itoa(port)] = map[string]any{}
 	}
 	// httptest's default certificate is shared by every test server, so each
 	// device gets its own: a CA trusted for one device must not fit another.
@@ -467,6 +486,7 @@ func (d *Device) route(w http.ResponseWriter, method, path string, body []byte) 
 	case path == "/v0/state/autosense/ports" && method == http.MethodGet:
 		d.listAutosensePortStates(w)
 	case d.routeEthernet(w, method, path, body): // served there
+	case d.routeMacsec(w, method, path, body): // served there
 	default:
 		writeError(w, http.StatusNotFound, path, "no such endpoint")
 	}

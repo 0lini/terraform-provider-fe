@@ -1,3 +1,18 @@
+## Unreleased
+
+FEATURES:
+
+* **New Resource:** `fe_macsec_connectivity_association`
+* **New Resource:** `fe_macsec_global_settings`
+* **New Resource:** `fe_macsec_mka_profile`
+* **New Resource:** `fe_macsec_port`
+* **New Data Source:** `fe_macsec`
+* **New Data Source:** `fe_macsec_ports_state`
+
+NOTES:
+
+* The MACsec resources and data sources were written from the API definition and have not been tested against a switch with a MACsec license.
+
 ## 1.0.0
 
 FEATURES:

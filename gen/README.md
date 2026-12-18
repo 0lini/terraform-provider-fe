@@ -86,6 +86,60 @@ In that copy, resolve local references and flatten only the compositions require
 
 Validate the YAML, then rerun `tfplugin-openapi` with the modified file as its final argument. Retain the modified input here so regeneration remains auditable.
 
+### MACsec
+
+`macsec_generator_config.yml` needs a modified input and two edits of the intermediate specification. MACsec was written from the OpenAPI definition without a switch that has a MACsec license; see the package comment of `internal/provider/macsec`.
+
+Edits in the modified OpenAPI input (`components.schemas` unless a path is named):
+
+1. `MacsecMKAProfileUpdate_replayProtectWindow` is an `anyOf` of two integer ranges (0, or 5-500); `tfplugingen-openapi` reports `unsupported multi-type` and skips the attribute. Replace the component with a single integer:
+
+   ```yaml
+       MacsecMKAProfileUpdate_replayProtectWindow:
+         default: 0
+         maximum: 500
+         minimum: 0
+         type: integer
+         title: MacsecMKAProfileUpdate_replayProtectWindow
+   ```
+
+   The generated validator then accepts 1-4, which the device rejects. Enforce "0 or 5-500" in the handwritten `macsec_mka_profile` resource.
+2. `MacsecMKAProfileCreate`, `MacsecMKAProfileAllSettings` and `MacsecStatePerPort` are `allOf` compositions: resolve the references and merge the `properties` and `required` lists into one object each, as described above.
+3. `MacsecPortSettings` (the entries of `ports` in `MacsecAllConfig`) is an `anyOf` of `MacsecMKASettingsPerPort` and `StaticMacsecSettingsPerPort` with the discriminator `macsecType`. Replace it with one object that has `port`, `macsecType` and the properties of both shapes, without their defaults:
+
+   ```yaml
+       MacsecPortSettings:
+         title: MacsecPortSettings
+         type: object
+         properties:
+           port: {...}                     # unchanged
+           macsecType: {...}               # unchanged
+           actorPriority: {...}            # from MacsecMKASettingsPerPort
+           cipherSuite: {...}              # in both shapes
+           connectivityAssociation: {...}  # in both shapes
+           mkaEnabled: {...}               # from MacsecMKASettingsPerPort
+           mkaProfile: {...}               # from MacsecMKASettingsPerPort
+           enabled: {...}                  # from StaticMacsecSettingsPerPort
+           encryptionEnabled: {...}        # from StaticMacsecSettingsPerPort
+           offsetValue: {...}              # from StaticMacsecSettingsPerPort
+   ```
+
+   This changes the polymorphic schema into a flat one, which is only acceptable because nothing but the read-only `macsec` data source uses it: a port has the attributes of its own type and null for the others.
+4. `MacsecAllConfig` is an `allOf` of `MacsecGlobalSettings` and `MacsecAllConfig_allOf`: merge it after the edits above.
+5. `paths./v0/state/macsec/ports.get.parameters`: remove the optional query parameter `port`. It would become a top-level attribute `port` of the `macsec_ports_state` data source next to the `port` of the list entries, and the filter is not used.
+
+`macsec_port` is not generated. Its request body (`MacsecSettingsPerPort`) is the same `anyOf` with discriminator, and a resource needs the two shapes kept apart: the schema and model are handwritten in `internal/provider/macsec/macsec_port_resource.go`, which validates that settings of the other type are not set.
+
+Edits in `macsec_provider_spec.json`, between `tfplugingen-openapi` and `tfplugingen-framework`. The generator splits attribute names at lower-to-upper case changes only, which makes three names unreadable:
+
+```bash
+sed -i 's/"include_scienabled"/"include_sci_enabled"/; s/"rx_scokpkts"/"rx_sc_ok_pkts"/; s/"tx_scencrypted_pkts"/"tx_sc_encrypted_pkts"/' macsec_provider_spec.json
+```
+
+The handwritten code maps these three names back to `includeSCIEnabled`, `rxSCOKPkts` and `txSCEncryptedPkts`.
+
+After copying the packages, remove the four schema defaults from `generated/resource_macsec_mka_profile/` (section 6). The handwritten resources also change what the generator cannot know from the OpenAPI: in `macsec_connectivity_association` the name length is 5-32 (the create schema says 1-32, the device refuses fewer than 5), `key.value` is sensitive, and `key.parity` and `key.encrypted` are not computed; in `macsec_mka_profile`, `cipher_suite` is read-only (the device refuses it in a request although the create and update schemas list it).
+
 ## 4. Generate Framework Schemas and Models
 
 `tfplugin-framework` reads the exact JSON file produced and reviewed above and generates files which contain schemas for the objects defined in the generator config:

@@ -1225,3 +1225,75 @@ func TestLoginTimeoutsShowAFixedMessage(t *testing.T) {
 		}
 	}
 }
+
+// TestRequestSecretsAreMaskedInErrorsAndLoggedBody: a device may quote a
+// value it refuses. A secret registered for the request with WithSecrets must
+// not be in the error, its message or the body kept for the debug log, in any
+// spelling; other requests of the same client are not affected.
+func TestRequestSecretsAreMaskedInErrorsAndLoggedBody(t *testing.T) {
+	const key = `0123456789abcdef"k/e y`
+	spellings := []string{key, `0123456789abcdef\"k/e y`, url.QueryEscape(key), url.PathEscape(key), "0123456789abcdef"}
+	answers := map[string]string{
+		"/json":  `{"errorCode":422,"errorMessage":"Invalid key value '0123456789abcdef\"k/e y'","debugLog":"key 0123456789abcdef"}`,
+		"/query": `{"errors":[{"errorMessage":"bad value ` + url.QueryEscape(key) + `"}],"resource":"/x?key=` + url.PathEscape(key) + `"}`,
+		"/text":  "rejected: " + key,
+		"/ok":    `{"key": ` + key, // a 200 that is not JSON: the decoding error quotes it
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v0/state/openapi":
+			_, _ = w.Write([]byte(`{"version":{"application":"0.1.15.9"}}`))
+		case "/v0/state/system":
+			_, _ = w.Write([]byte(`{"sysName":"test"}`))
+		case "/ok":
+			_, _ = w.Write([]byte(answers[r.URL.Path]))
+		default:
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(answers[r.URL.Path]))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := NewWithConfig(Config{Host: srv.URL, Token: "tok-live"})
+	shown := func(ctx context.Context, path string) string {
+		var out map[string]any
+		err := c.Do(ctx, http.MethodPost, path, map[string]any{"key": key}, &out)
+		if err == nil {
+			t.Fatalf("%s: expected an error", path)
+		}
+		text := err.Error()
+		var apiError *APIError
+		if errors.As(err, &apiError) {
+			// Body is what the debug log gets (response_body).
+			text += "\n" + apiError.Error() + "\n" + apiError.Message + "\n" + apiError.Body
+		}
+		return text
+	}
+	for path := range answers {
+		text := shown(WithSecrets(context.Background(), "", key), path)
+		for _, spelling := range spellings {
+			if strings.Contains(text, spelling) {
+				t.Errorf("%s: the error holds the key as %q: %s", path, spelling, text)
+			}
+		}
+		if path != "/ok" && !strings.Contains(text, "HTTP 422") {
+			t.Errorf("%s: the status is missing: %s", path, text)
+		}
+	}
+	if text := shown(WithSecrets(context.Background(), key), "/json"); !strings.Contains(text, "Invalid key value '***'") {
+		t.Errorf("the message around the key must stay readable: %s", text)
+	}
+	// Without WithSecrets the client cannot know the value: the mechanism
+	// above is what removes it.
+	if text := shown(context.Background(), "/text"); !strings.Contains(text, key) {
+		t.Errorf("a request without registered secrets was changed: %s", text)
+	}
+	// Secrets add up over nested calls and do not reach the parent context.
+	parent := WithSecrets(context.Background(), "one")
+	child := WithSecrets(parent, "two", "one", "")
+	if got := requestSecrets(child); !slices.Equal(got, []string{"one", "two"}) {
+		t.Errorf("child secrets = %q", got)
+	}
+	if got := requestSecrets(parent); !slices.Equal(got, []string{"one"}) {
+		t.Errorf("parent secrets = %q", got)
+	}
+}

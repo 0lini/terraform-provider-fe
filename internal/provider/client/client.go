@@ -505,8 +505,9 @@ func (e *APIError) Error() string {
 }
 
 // apiError builds the error for a non-2xx response. Both the raw body and the
-// device's errorMessage are scrubbed of every token and bounded in size,
-// because they end up in Terraform diagnostics and debug logs. For the token
+// device's errorMessage are scrubbed of every token and of the secrets of the
+// request (WithSecrets), and bounded in size, because they end up in
+// Terraform diagnostics and debug logs. For the token
 // exchange, they are withheld if they hold the password (see loginText). The
 // body is kept without debugLog (see withoutDebugLog).
 func (c *Client) apiError(ctx context.Context, method, path string, status int, raw []byte) *APIError {
@@ -515,7 +516,7 @@ func (c *Client) apiError(ctx context.Context, method, path string, status int, 
 		Method: method,
 		Path:   path,
 		Status: status,
-		Body:   c.scrub(withoutDebugLog(raw), login),
+		Body:   c.scrub(withoutDebugLog(raw), login, requestSecrets(ctx)...),
 	}
 	// The OpenAPI error format is a list, {"errors": [{"errorMessage": ...}]};
 	// a top-level errorMessage is accepted too. Requests the device's API
@@ -552,7 +553,7 @@ func (c *Client) apiError(ctx context.Context, method, path string, status int, 
 		if login {
 			apiError.Message = strings.TrimSpace(c.loginText(message))
 		} else {
-			apiError.Message = strings.TrimSpace(c.sanitize(message))
+			apiError.Message = strings.TrimSpace(c.sanitize(message, requestSecrets(ctx)...))
 		}
 	}
 	// A JSON body without a usable message is never shown, not even scrubbed: it
@@ -632,7 +633,7 @@ func NotFound(err error) bool {
 // carries a JSON body, it is decoded into out. 204/empty bodies are tolerated
 // (Fabric Engine returns 204 on most PUT/PATCH/DELETE).
 func (c *Client) Do(ctx context.Context, method, path string, body, out any) error {
-	return c.egress(c.do(ctx, method, path, body, out))
+	return c.egress(c.do(ctx, method, path, body, out), requestSecrets(ctx)...)
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
