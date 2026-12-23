@@ -33,6 +33,7 @@ archives:
     - LICENSE*
     - README*
     - CHANGELOG*
+    - SECURITY.md
     - THIRD_PARTY_LICENSES/**/*
 checksum:
   extra_files:
