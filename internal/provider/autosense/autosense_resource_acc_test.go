@@ -493,6 +493,80 @@ resource "fe_autosense" "test" {
 	})
 }
 
+// TestAccAutosenseResourceKeysOnFabricEngine93 checks the write-only keys on a
+// switch that reports them as "****" (Fabric Engine 9.3): the keys are sent,
+// the masked value is never taken for a key changed on the switch, and a new
+// version still sends the key.
+func TestAccAutosenseResourceKeysOnFabricEngine93(t *testing.T) {
+	device := fakedevice.New(t)
+	device.MaskKeys()
+	config := func(key string, version int) string {
+		return acctest.ProviderConfig(device) + fmt.Sprintf(`
+resource "fe_autosense" "test" {
+  fabric_attach_auth_key_wo         = %q
+  fabric_attach_auth_key_wo_version = %d
+  isis = {
+    hello_auth = {
+      key_id = 1
+      type   = "HMAC_MD5"
+    }
+  }
+  isis_hello_auth_key_wo         = "isis-key-1"
+  isis_hello_auth_key_wo_version = 1
+}
+`, key, version)
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheck(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: config("fa-key-1", 1),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkKeyHashed(device, "fa-key-1", "fabricAttach", "authKey"),
+					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.value", "****"),
+					resource.TestCheckResourceAttr("fe_autosense.test", "isis.hello_auth.key.value", "****"),
+					checkNotInState("fe_autosense.test", "fa-key-1"),
+				),
+			},
+			{
+				// Re-planning with "****" reported: no change, no warning
+				// about a key changed on the switch.
+				PreConfig: device.ResetRequests,
+				Config:    config("fa-key-1", 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: checkAutosensePatches(device),
+			},
+			{
+				// A key changed on the switch cannot be seen behind "****".
+				PreConfig: func() {
+					device.ResetRequests()
+					device.PatchAutosense(map[string]any{"fabricAttach": map[string]any{"authKey": map[string]any{"isEncrypted": true, "value": fakeKeyHash("set-on-the-switch")}}})
+				},
+				Config: config("fa-key-1", 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{
+				// A new version still sends the key.
+				PreConfig: device.ResetRequests,
+				Config:    config("fa-key-2", 2),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("fe_autosense.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkAutosensePatches(device, map[string]any{"fabricAttach": map[string]any{"authKey": map[string]any{"isEncrypted": false, "value": "fa-key-2"}}}),
+					checkKeyHashed(device, "fa-key-2", "fabricAttach", "authKey"),
+					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.value", "****"),
+				),
+			},
+		},
+	})
+}
+
 // TestAccAutosenseResourceUpgradeFrom101 checks the upgrade from v1.0.1,
 // which stored the configured keys in clear text: after moving the key to the
 // write-only attribute, the first apply sends it, and the state holds only the

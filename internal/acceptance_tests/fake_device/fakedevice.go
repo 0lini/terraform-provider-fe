@@ -98,6 +98,7 @@ type Device struct {
 	linkFlap      map[string]any
 	faults        []fault
 	version       string
+	maskKeys      bool // report keys as ****, as Fabric Engine 9.3 does
 }
 
 type fault struct {
@@ -324,6 +325,14 @@ func (d *Device) SetApplicationVersion(version string) {
 	d.version = version
 }
 
+// MaskKeys makes the device report the authentication keys as "****"
+// instead of their hash, as Fabric Engine 9.3 does (Device_check_results.md).
+func (d *Device) MaskKeys() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.maskKeys = true
+}
+
 // PatchAutosensePort changes one port's auto-sense settings out of band.
 func (d *Device) PatchAutosensePort(port string, settings map[string]any) {
 	d.mu.Lock()
@@ -457,7 +466,20 @@ func (d *Device) route(w http.ResponseWriter, method, path string, body []byte) 
 	case strings.HasPrefix(path, lagStatePath+"/") && method == http.MethodGet:
 		d.lagState(w, strings.TrimPrefix(path, lagStatePath+"/"))
 	case path == autosensePath && method == http.MethodGet:
-		writeJSON(w, d.autosense)
+		settings := d.autosense
+		if d.maskKeys {
+			settings = deepCopy(d.autosense)
+			for _, parent := range []any{settings["fabricAttach"], nested(settings, "isis", "helloAuth")} {
+				if object, ok := parent.(map[string]any); ok {
+					for _, name := range []string{"authKey", "key"} {
+						if _, ok := object[name].(map[string]any); ok {
+							object[name] = map[string]any{"isEncrypted": false, "value": "****"}
+						}
+					}
+				}
+			}
+		}
+		writeJSON(w, settings)
 	case path == autosensePath && method == http.MethodPatch:
 		d.patchAutosense(w, body)
 	case path == autosensePath+"/ports" && method == http.MethodGet:
@@ -853,6 +875,19 @@ func autosenseMetricError(patch, current map[string]any) string {
 		return "cannot modify l1-metric if l1-metric auto is enabled"
 	}
 	return ""
+}
+
+// nested returns the value at a path of object names, or nil.
+func nested(object map[string]any, names ...string) any {
+	var value any = object
+	for _, name := range names {
+		current, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		value = current[name]
+	}
+	return value
 }
 
 // hashKey replaces a clear-text key with a hash, as the device returns keys:
