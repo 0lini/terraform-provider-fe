@@ -1,3 +1,18 @@
+## Unreleased
+
+BREAKING CHANGES:
+
+* resource/fe_autosense: the authentication keys are write-only and are no longer stored in Terraform state. Set them
+  with `fabric_attach_auth_key_wo` and `isis_hello_auth_key_wo`, each with a `_wo_version` (requires Terraform 1.11 or
+  later). `fabric_attach.auth_key` and `isis.hello_auth.key` are read-only and hold the hash the switch reports.
+  Configurations that set them fail to plan: move the key to the `_wo` attribute and set its version to `1`.
+  Existing state loses the stored clear-text keys on the next apply.
+
+ENHANCEMENTS:
+
+* resource/fe_autosense: a key changed on the switch is detected from the hash the switch reports (Fabric Engine 9.4)
+  and the configured key is sent again.
+
 ## 1.0.1
 
 NOTES:

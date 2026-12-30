@@ -4,11 +4,14 @@
 package autosense_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/config"
@@ -320,71 +323,163 @@ func checkKeyHashed(device *fakedevice.Device, clearText string, path ...string)
 	})
 }
 
-// TestAccAutosenseResourceKeys checks the authentication keys: the device
-// returns them hashed, yet apply, refresh and re-plan show no change; a change
-// to the hello-auth key ID sends the whole hello-auth object; an encrypted key
-// is rejected at plan time.
+// fakeKeyHash is the hash the simulated device reports for a key.
+func fakeKeyHash(clearText string) string {
+	sum := sha256.Sum256([]byte(clearText))
+	return hex.EncodeToString(sum[:])
+}
+
+// checkNotInState checks that no attribute of a resource holds secret.
+func checkNotInState(name, secret string) resource.TestCheckFunc {
+	return func(state *terraform.State) error {
+		resourceState, ok := state.RootModule().Resources[name]
+		if !ok {
+			return fmt.Errorf("%s not in state", name)
+		}
+		for attribute, value := range resourceState.Primary.Attributes {
+			if strings.Contains(value, secret) {
+				return fmt.Errorf("%s.%s holds the clear-text key", name, attribute)
+			}
+		}
+		return nil
+	}
+}
+
+// TestAccAutosenseResourceKeys checks the write-only authentication keys: they
+// reach the switch but never the state, which holds the hash the switch
+// reports; a key is sent again only when its version changes or the switch
+// reports another hash (key changed on the switch); a change to the hello-auth
+// key ID sends the whole hello-auth object with the key.
 func TestAccAutosenseResourceKeys(t *testing.T) {
 	device := fakedevice.New(t)
-	config := func(keyID int, encrypted bool) string {
+	type keys struct {
+		fabricAttach, isis                string
+		fabricVersion, isisVersion, keyID int
+	}
+	config := func(k keys) string {
 		return acctest.ProviderConfig(device) + fmt.Sprintf(`
 resource "fe_autosense" "test" {
-  fabric_attach = {
-    auth_key = {
-      is_encrypted = false
-      value        = "fa-test-key"
-    }
-  }
+  fabric_attach_auth_key_wo         = %q
+  fabric_attach_auth_key_wo_version = %d
   isis = {
     hello_auth = {
-      key = {
-        is_encrypted = %t
-        value        = "isis-test-key"
-      }
       key_id = %d
       type   = "HMAC_MD5"
     }
   }
+  isis_hello_auth_key_wo         = %q
+  isis_hello_auth_key_wo_version = %d
 }
-`, encrypted, keyID)
+`, k.fabricAttach, k.fabricVersion, k.keyID, k.isis, k.isisVersion)
 	}
+	initial := keys{fabricAttach: "fa-key-1", isis: "isis-key-1", fabricVersion: 1, isisVersion: 1, keyID: 1}
+	newKey := initial
+	newKey.fabricAttach = "fa-key-2"
+	rotated := newKey
+	rotated.fabricVersion = 2
+	newKeyID := rotated
+	newKeyID.keyID = 2
+	clearText := func(value string) map[string]any { return map[string]any{"isEncrypted": false, "value": value} }
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheck(t) },
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: config(1, true),
-				// "cannot be set as encrypted" (OpenAPI).
-				ExpectError: regexp.MustCompile(`Encrypted key not supported`),
+				Config: acctest.ProviderConfig(device) + `
+resource "fe_autosense" "test" {
+  isis = {
+    hello_auth = {
+      key_id = 1
+      type   = "HMAC_MD5"
+    }
+  }
+}
+`,
+				ExpectError: regexp.MustCompile(`Missing IS-IS hello authentication key`),
+			},
+			{
+				Config: acctest.ProviderConfig(device) + `
+resource "fe_autosense" "test" {
+  fabric_attach_auth_key_wo = "fa-key-1"
+}
+`,
+				ExpectError: regexp.MustCompile(`fabric_attach_auth_key_wo_version`),
 			},
 			{
 				PreConfig: device.ResetRequests,
-				Config:    config(1, false),
+				Config:    config(initial),
 				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.value", "fa-test-key"),
-					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.is_encrypted", "false"),
-					resource.TestCheckResourceAttr("fe_autosense.test", "isis.hello_auth.key.value", "isis-test-key"),
-					checkKeyHashed(device, "fa-test-key", "fabricAttach", "authKey"),
-					checkKeyHashed(device, "isis-test-key", "isis", "helloAuth", "key"),
+					checkKeyHashed(device, "fa-key-1", "fabricAttach", "authKey"),
+					checkKeyHashed(device, "isis-key-1", "isis", "helloAuth", "key"),
+					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.value", fakeKeyHash("fa-key-1")),
+					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.is_encrypted", "true"),
+					resource.TestCheckResourceAttr("fe_autosense.test", "isis.hello_auth.key.value", fakeKeyHash("isis-key-1")),
+					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach_auth_key_wo_version", "1"),
+					resource.TestCheckNoResourceAttr("fe_autosense.test", "fabric_attach_auth_key_wo"),
+					resource.TestCheckNoResourceAttr("fe_autosense.test", "isis_hello_auth_key_wo"),
+					checkNotInState("fe_autosense.test", "fa-key-1"),
+					checkNotInState("fe_autosense.test", "isis-key-1"),
 				),
 			},
 			{
-				// Only key_id changes; the OpenAPI says it is set together
-				// with the type and key, so the whole object is sent.
+				// A new key with the same version: Terraform cannot see the
+				// change, nothing is sent.
 				PreConfig: device.ResetRequests,
-				Config:    config(2, false),
+				Config:    config(newKey),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkAutosensePatches(device),
+					checkKeyHashed(device, "fa-key-1", "fabricAttach", "authKey"),
+				),
+			},
+			{
+				// The version changes: only the Fabric Attach key is sent.
+				PreConfig: device.ResetRequests,
+				Config:    config(rotated),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("fe_autosense.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkAutosensePatches(device, map[string]any{"fabricAttach": map[string]any{"authKey": clearText("fa-key-2")}}),
+					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.value", fakeKeyHash("fa-key-2")),
+					checkNotInState("fe_autosense.test", "fa-key-2"),
+				),
+			},
+			{
+				// Only key_id changes; the switch takes it with the type and
+				// key, so the whole object is sent, with the write-only key.
+				PreConfig: device.ResetRequests,
+				Config:    config(newKeyID),
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("fe_autosense.test", plancheck.ResourceActionUpdate)},
 				},
 				Check: checkAutosensePatches(device, map[string]any{"isis": map[string]any{"helloAuth": map[string]any{
-					"key":   map[string]any{"isEncrypted": false, "value": "isis-test-key"},
+					"key":   clearText("isis-key-1"),
 					"keyId": float64(2),
 					"type":  "HMAC_MD5",
 				}}}),
 			},
 			{
-				// Import reads the hashes, so the key values differ from the
-				// configuration; everything else must match.
+				// The key is changed on the switch: it reports another hash,
+				// so the plan shows an update that sends the configured key.
+				PreConfig: func() {
+					device.ResetRequests()
+					device.PatchAutosense(map[string]any{"fabricAttach": map[string]any{"authKey": map[string]any{"isEncrypted": true, "value": fakeKeyHash("set-on-the-switch")}}})
+				},
+				Config: config(newKeyID),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("fe_autosense.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkAutosensePatches(device, map[string]any{"fabricAttach": map[string]any{"authKey": clearText("fa-key-2")}}),
+					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.value", fakeKeyHash("fa-key-2")),
+				),
+			},
+			{
+				// Import reads the reported hashes; the versions are not on
+				// the switch.
 				ResourceName:      "fe_autosense.test",
 				ImportState:       true,
 				ImportStateId:     "global",
@@ -392,7 +487,54 @@ resource "fe_autosense" "test" {
 				// The singleton has no id attribute; any attribute with
 				// the same value in both states identifies it.
 				ImportStateVerifyIdentifierAttribute: "wait_interval",
-				ImportStateVerifyIgnore:              []string{"fabric_attach.auth_key.is_encrypted", "fabric_attach.auth_key.value", "isis.hello_auth.key.is_encrypted", "isis.hello_auth.key.value"},
+				ImportStateVerifyIgnore:              []string{"fabric_attach_auth_key_wo_version", "isis_hello_auth_key_wo_version"},
+			},
+		},
+	})
+}
+
+// TestAccAutosenseResourceUpgradeFrom101 checks the upgrade from v1.0.1,
+// which stored the configured keys in clear text: after moving the key to the
+// write-only attribute, the first apply sends it, and the state holds only the
+// hash the switch reports.
+func TestAccAutosenseResourceUpgradeFrom101(t *testing.T) {
+	device := fakedevice.New(t)
+	resource.Test(t, resource.TestCase{
+		PreCheck: func() { acctest.PreCheck(t) },
+		Steps: []resource.TestStep{
+			{
+				ExternalProviders: map[string]resource.ExternalProvider{
+					"fe": {Source: "registry.terraform.io/extremenetworks/fe", VersionConstraint: "1.0.1"},
+				},
+				Config: acctest.ProviderConfig(device) + `
+resource "fe_autosense" "test" {
+  fabric_attach = {
+    auth_key = {
+      is_encrypted = false
+      value        = "fa-old-key"
+    }
+  }
+}
+`,
+				Check: resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.value", "fa-old-key"),
+			},
+			{
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				PreConfig:                device.ResetRequests,
+				Config: acctest.ProviderConfig(device) + `
+resource "fe_autosense" "test" {
+  fabric_attach_auth_key_wo         = "fa-old-key"
+  fabric_attach_auth_key_wo_version = 1
+}
+`,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("fe_autosense.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					checkAutosensePatches(device, map[string]any{"fabricAttach": map[string]any{"authKey": map[string]any{"isEncrypted": false, "value": "fa-old-key"}}}),
+					resource.TestCheckResourceAttr("fe_autosense.test", "fabric_attach.auth_key.value", fakeKeyHash("fa-old-key")),
+					checkNotInState("fe_autosense.test", "fa-old-key"),
+				),
 			},
 		},
 	})
@@ -594,6 +736,8 @@ func TestAccAutosenseExamples(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("fe_autosense.this", "wait_interval", "35"),
 					resource.TestCheckResourceAttr("fe_autosense_port.uplink", "enable", "false"),
+					checkKeyHashed(device, "example-key", "fabricAttach", "authKey"),
+					checkNotInState("fe_autosense.this", "example-key"),
 				),
 			},
 			{

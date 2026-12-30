@@ -30,7 +30,7 @@ import (
 
 func TestAutosenseResourceImportState(t *testing.T) {
 	ctx := context.Background()
-	resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+	resourceSchema := autosenseResourceSchema(ctx)
 	for _, id := range []string{"global", "", "GLOBAL", "Global", " global", "global ", "global\n", "1", "1:1"} {
 		t.Run(fmt.Sprintf("%q", id), func(t *testing.T) {
 			response := resource.ImportStateResponse{State: tfsdk.State{Schema: resourceSchema}}
@@ -99,9 +99,30 @@ func TestAutosenseResourceSchema(t *testing.T) {
 			if attribute.IsOptional() && attribute.IsComputed() && attributeName != "isis.l1metric" && !isObject {
 				want = 1
 			}
+			if attributeName == "fabric_attach.auth_key" || attributeName == "isis.hello_auth.key" {
+				want = 1 // the reported key keeps its state value until the switch reports another
+			}
 			if count != want {
 				t.Errorf("%s has %d plan modifiers, want %d", attributeName, count, want)
 			}
+		}
+	}
+	for _, name := range []string{"fabric_attach_auth_key_wo", "isis_hello_auth_key_wo"} {
+		key, ok := resourceSchema.Attributes[name].(schema.StringAttribute)
+		if !ok || !key.WriteOnly || !key.Sensitive || !key.Optional || key.Computed {
+			t.Errorf("%s must be an optional, write-only, sensitive string: %#v", name, resourceSchema.Attributes[name])
+		}
+		version, ok := resourceSchema.Attributes[name+"_version"].(schema.Int64Attribute)
+		if !ok || !version.Optional || version.Computed || version.WriteOnly {
+			t.Errorf("%s_version must be an optional int64: %#v", name, resourceSchema.Attributes[name+"_version"])
+		}
+	}
+	// The reported keys can no longer be configured: the clear text would be
+	// stored in state.
+	for _, name := range []string{"fabric_attach.auth_key", "isis.hello_auth.key", "fabric_attach.auth_key.value", "isis.hello_auth.key.value", "fabric_attach.auth_key.is_encrypted", "isis.hello_auth.key.is_encrypted"} {
+		reported, ok := schemaAttribute(resourceSchema.Attributes, name)
+		if !ok || reported.IsOptional() || reported.IsRequired() || !reported.IsComputed() {
+			t.Errorf("%s must be read-only", name)
 		}
 	}
 	attribute, ok := resourceSchema.Attributes["wait_interval"].(schema.Int64Attribute)
@@ -146,8 +167,6 @@ func TestAutosenseResourceSchemaDescriptions(t *testing.T) {
 		"fabric_attach.proxy.auth_force_enabled": "Requires OpenAPI version 0.1.12.1 or later;" + versionNote,
 		"fabric_attach.proxy.ring_mgmt_cvid":     "Requires OpenAPI version 0.1.12.1 or later;" + versionNote,
 		"fabric_attach.proxy.ring_mgmt_isid":     "Requires OpenAPI version 0.1.12.1 or later;" + versionNote,
-		"fabric_attach.auth_key":                 "Destroy does not reset the key.",
-		"isis.hello_auth.key":                    "Destroy does not reset the key.",
 	} {
 		attribute, ok := schemaAttribute(response.Schema.Attributes, name)
 		if !ok {
@@ -170,6 +189,12 @@ func TestAutosenseResourceSchemaDescriptions(t *testing.T) {
 		"voice.isid":                         "Pair `voice.isid` with `voice.cvid`. When `voice.isid` is nonzero, `voice.cvid` must also be nonzero",
 		"fabric_attach.proxy.mgmt_isid":      "Pair `fabric_attach.proxy.mgmt_isid` with `fabric_attach.proxy.mgmt_cvid`. When `fabric_attach.proxy.mgmt_isid` is nonzero, `fabric_attach.proxy.mgmt_cvid` must also be nonzero",
 		"fabric_attach.proxy.ring_mgmt_isid": "Pair `fabric_attach.proxy.ring_mgmt_isid` with `fabric_attach.proxy.ring_mgmt_cvid`. When `fabric_attach.proxy.ring_mgmt_isid` is nonzero, `fabric_attach.proxy.ring_mgmt_cvid` must also be nonzero",
+		"fabric_attach_auth_key_wo":          "Destroy does not reset the key.",
+		"isis_hello_auth_key_wo":             "Destroy does not reset the key.",
+		"fabric_attach_auth_key_wo_version":  "change this number (for example increment it) to send a new key",
+		"fabric_attach.auth_key":             "Set the key with `fabric_attach_auth_key_wo`.",
+		"isis.hello_auth.key":                "Set the key with `isis_hello_auth_key_wo`.",
+		"isis.hello_auth":                    "is required with `hello_auth`",
 	} {
 		attribute, ok := schemaAttribute(response.Schema.Attributes, name)
 		if !ok || !strings.Contains(attribute.GetMarkdownDescription(), want) || !strings.Contains(attribute.GetDescription(), want) {
@@ -179,6 +204,11 @@ func TestAutosenseResourceSchemaDescriptions(t *testing.T) {
 
 	var dataSourceResponse datasource.SchemaResponse
 	(&autosenseDataSource{}).Schema(context.Background(), datasource.SchemaRequest{}, &dataSourceResponse)
+	for _, name := range []string{"fabric_attach_auth_key_wo", "isis_hello_auth_key_wo"} {
+		if attribute, ok := schemaAttribute(response.Schema.Attributes, name); !ok || !attribute.IsSensitive() {
+			t.Errorf("resource attribute %s is not Sensitive", name)
+		}
+	}
 	for _, name := range []string{"fabric_attach.auth_key.value", "isis.hello_auth.key.value"} {
 		attribute, ok := schemaAttribute(response.Schema.Attributes, name)
 		if !ok || !attribute.IsSensitive() {
@@ -283,47 +313,34 @@ func TestAutosenseSettingsDiffSendsKeysWhole(t *testing.T) {
 // TestAutosenseResourceSetStateKeepsKeys checks the configured keys replace
 // the hashes the device returns, and that a response that cannot be converted
 // leaves the state unchanged.
-func TestAutosenseResourceSetStateKeepsKeys(t *testing.T) {
+func TestAutosenseResourceSetStateStoresReportedKeys(t *testing.T) {
 	ctx := context.Background()
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(response, `{"application":"0.1.15.9"}`)
 	}))
 	defer server.Close()
 	instance := &autosenseResource{client: client.New(server.URL, "", "", false)}
-	resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
-	hashed := func() map[string]any {
-		return map[string]any{
-			"waitInterval": json.Number("35"),
-			"fabricAttach": map[string]any{"authKey": map[string]any{"isEncrypted": true, "value": "hash-1"}},
-			"isis": map[string]any{
-				"helloAuth": map[string]any{"key": map[string]any{"isEncrypted": true, "value": "hash-2"}, "keyId": json.Number("1"), "type": "SIMPLE"},
-			},
-		}
+	settings := map[string]any{
+		"waitInterval": json.Number("35"),
+		"fabricAttach": map[string]any{"authKey": map[string]any{"isEncrypted": true, "value": "hash-1"}},
+		"isis": map[string]any{
+			"helloAuth": map[string]any{"key": map[string]any{"isEncrypted": true, "value": "hash-2"}, "keyId": json.Number("1"), "type": "SIMPLE"},
+		},
 	}
+	prior := nullAutosenseResourceModel()
+	prior.FabricAttachAuthKeyWo = types.StringValue("clear-1") // never stored
+	prior.FabricAttachAuthKeyWoVersion = types.Int64Value(3)
+	prior.IsisHelloAuthKeyWoVersion = types.Int64Value(7)
 
-	// The prior model: the device's settings with the configured keys.
-	state := tfsdk.State{Schema: resourceSchema}
-	if diagnostics := instance.setState(ctx, &state, hashed(), nullAutosenseResourceModel()); diagnostics.HasError() {
+	state := tfsdk.State{Schema: autosenseResourceSchema(ctx)}
+	if diagnostics := instance.setState(ctx, &state, settings, prior); diagnostics.HasError() {
 		t.Fatal(diagnostics)
 	}
-	var prior autosenseResourceModel
-	if diagnostics := state.Get(ctx, &prior); diagnostics.HasError() {
+	var stored autosenseResourceModel
+	if diagnostics := state.Get(ctx, &stored); diagnostics.HasError() {
 		t.Fatal(diagnostics)
 	}
-	configured := hashed()
-	configured["fabricAttach"] = map[string]any{"authKey": map[string]any{"isEncrypted": false, "value": "clear-1"}}
-	configured["isis"].(map[string]any)["helloAuth"].(map[string]any)["key"] = map[string]any{"isEncrypted": false, "value": "clear-2"} //nolint:forcetypeassert // fixed fixture
-	if diagnostics := instance.setState(ctx, &state, configured, nullAutosenseResourceModel()); diagnostics.HasError() {
-		t.Fatal(diagnostics)
-	}
-	if diagnostics := state.Get(ctx, &prior); diagnostics.HasError() {
-		t.Fatal(diagnostics)
-	}
-
-	if diagnostics := instance.setState(ctx, &state, hashed(), &prior); diagnostics.HasError() {
-		t.Fatal(diagnostics)
-	}
-	for keyPath, want := range map[string]string{"fabric_attach.auth_key.value": "clear-1", "isis.hello_auth.key.value": "clear-2"} {
+	for keyPath, want := range map[string]string{"fabric_attach.auth_key.value": "hash-1", "isis.hello_auth.key.value": "hash-2"} {
 		names := strings.Split(keyPath, ".")
 		attributePath := path.Root(names[0])
 		for _, name := range names[1:] {
@@ -334,11 +351,19 @@ func TestAutosenseResourceSetStateKeepsKeys(t *testing.T) {
 			t.Fatalf("%s = %v, want %q (%v)", keyPath, value, want, diagnostics)
 		}
 	}
+	if !stored.FabricAttachAuthKeyWo.IsNull() || !stored.IsisHelloAuthKeyWo.IsNull() {
+		t.Fatalf("write-only keys stored: %v, %v", stored.FabricAttachAuthKeyWo, stored.IsisHelloAuthKeyWo)
+	}
+	if stored.FabricAttachAuthKeyWoVersion.ValueInt64() != 3 || stored.IsisHelloAuthKeyWoVersion.ValueInt64() != 7 {
+		t.Fatalf("versions = %v, %v", stored.FabricAttachAuthKeyWoVersion, stored.IsisHelloAuthKeyWoVersion)
+	}
+	if strings.Contains(state.Raw.String(), "clear-1") {
+		t.Fatal("the state holds the clear-text key")
+	}
 
 	before := state.Raw.Copy()
-	broken := hashed()
-	broken["waitInterval"] = "not a number"
-	if diagnostics := instance.setState(ctx, &state, broken, &prior); !diagnostics.HasError() {
+	settings["waitInterval"] = "not a number"
+	if diagnostics := instance.setState(ctx, &state, settings, prior); !diagnostics.HasError() {
 		t.Fatal("conversion error not reported")
 	}
 	if !state.Raw.Equal(before) {
@@ -366,7 +391,7 @@ func TestAutosenseResourceRequestBody(t *testing.T) {
 			"l1metric_auto_enabled": types.BoolValue(true),
 		},
 	)
-	model := autosenseResourceModel{
+	model := autosenseResourceModel{AutosenseModel: gen_rs_autosense.AutosenseModel{
 		AccessDiffservEnabled: types.BoolValue(false),
 		AutoMltEnabled:        types.BoolNull(),
 		DataIsid:              types.Int64Value(0),
@@ -378,7 +403,7 @@ func TestAutosenseResourceRequestBody(t *testing.T) {
 		OnboardingIsid:        types.Int64Null(),
 		Voice:                 gen_rs_autosense.NewVoiceValueNull(),
 		WaitInterval:          types.Int64Unknown(),
-	}
+	}}
 
 	body, diagnostics := (&autosenseResource{}).requestBody(ctx, &model)
 	if diagnostics.HasError() {
@@ -440,7 +465,7 @@ func TestAutosenseResourceRead(t *testing.T) {
 	defer server.Close()
 
 	ctx := context.Background()
-	resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+	resourceSchema := autosenseResourceSchema(ctx)
 	state := tfsdk.State{Schema: resourceSchema}
 	diagnostics := state.Set(ctx, nullAutosenseResourceModel())
 	if diagnostics.HasError() {
@@ -491,7 +516,7 @@ func TestAutosenseResourceCreateAdoptsMatchingSettings(t *testing.T) {
 	defer server.Close()
 
 	ctx := context.Background()
-	resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+	resourceSchema := autosenseResourceSchema(ctx)
 	plan := tfsdk.Plan{Schema: resourceSchema}
 	model := nullAutosenseResourceModel()
 	model.AccessDiffservEnabled = types.BoolValue(true)
@@ -511,7 +536,7 @@ func TestAutosenseResourceCreateAdoptsMatchingSettings(t *testing.T) {
 	response := resource.CreateResponse{State: tfsdk.State{Schema: resourceSchema}}
 	(&autosenseResource{client: client.New(server.URL, "", "", false)}).Create(
 		ctx,
-		resource.CreateRequest{Plan: plan},
+		resource.CreateRequest{Plan: plan, Config: tfsdk.Config(plan)},
 		&response,
 	)
 	if response.Diagnostics.HasError() {
@@ -554,7 +579,7 @@ func TestAutosenseResourceUpdateAdoptsMatchingSettings(t *testing.T) {
 	defer server.Close()
 
 	ctx := context.Background()
-	resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+	resourceSchema := autosenseResourceSchema(ctx)
 	plan := tfsdk.Plan{Schema: resourceSchema}
 	model := nullAutosenseResourceModel()
 	model.AccessDiffservEnabled = types.BoolValue(true)
@@ -631,7 +656,7 @@ func TestAutosenseResourceUpdateGetsBeforePatch(t *testing.T) {
 	defer server.Close()
 
 	ctx := context.Background()
-	resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+	resourceSchema := autosenseResourceSchema(ctx)
 	plan := tfsdk.Plan{Schema: resourceSchema}
 	model := nullAutosenseResourceModel()
 	model.AccessDiffservEnabled = types.BoolValue(true)
@@ -709,7 +734,7 @@ func TestAutosenseResourcePatchesOnlyChangedSettings(t *testing.T) {
 			defer server.Close()
 
 			ctx := context.Background()
-			resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+			resourceSchema := autosenseResourceSchema(ctx)
 			model := nullAutosenseResourceModel()
 			model.AccessDiffservEnabled = types.BoolValue(true)
 			model.FabricAttach = gen_rs_autosense.NewFabricAttachValueMust(
@@ -732,7 +757,7 @@ func TestAutosenseResourcePatchesOnlyChangedSettings(t *testing.T) {
 			switch operation {
 			case "create":
 				response := resource.CreateResponse{State: tfsdk.State{Schema: resourceSchema}}
-				resourceUnderTest.Create(ctx, resource.CreateRequest{Plan: plan}, &response)
+				resourceUnderTest.Create(ctx, resource.CreateRequest{Plan: plan, Config: tfsdk.Config(plan)}, &response)
 				if response.Diagnostics.HasError() {
 					t.Fatalf("create failed: %v", response.Diagnostics.Errors())
 				}
@@ -955,7 +980,7 @@ func TestAutosenseResourceDeletePatchesOnlyChangedDefaults(t *testing.T) {
 			defer server.Close()
 
 			ctx := context.Background()
-			resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+			resourceSchema := autosenseResourceSchema(ctx)
 			state := tfsdk.State{Schema: resourceSchema}
 			model := nullAutosenseResourceModel()
 			if diagnostics := state.Set(ctx, model); diagnostics.HasError() {
@@ -1052,7 +1077,7 @@ func TestAutosenseResourceOpenapiVersion(t *testing.T) {
 					}
 				}))
 				defer server.Close()
-				resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+				resourceSchema := autosenseResourceSchema(ctx)
 				state := tfsdk.State{Schema: resourceSchema}
 				initializer := &autosenseResource{client: client.New(server.URL, "", "", false)}
 				planSettings := settings
@@ -1068,7 +1093,7 @@ func TestAutosenseResourceOpenapiVersion(t *testing.T) {
 				switch operation {
 				case "create", "create-omitted":
 					response := resource.CreateResponse{State: tfsdk.State{Schema: resourceSchema}}
-					instance.Create(ctx, resource.CreateRequest{Plan: plan}, &response)
+					instance.Create(ctx, resource.CreateRequest{Plan: plan, Config: tfsdk.Config(plan)}, &response)
 					diagnostics = response.Diagnostics
 				case "update":
 					response := resource.UpdateResponse{State: state}
@@ -1292,7 +1317,7 @@ func TestAutosenseResourceModifyPlanEffectiveValues(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("create=%t/%s", create, test.name), func(t *testing.T) {
 				ctx := context.Background()
-				resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+				resourceSchema := autosenseResourceSchema(ctx)
 				configured := tfsdk.State{Schema: resourceSchema}
 				if diagnostics := configured.Set(ctx, emptyAutosenseResourceModel()); diagnostics.HasError() {
 					t.Fatal(diagnostics)
@@ -1369,7 +1394,7 @@ func TestAutosenseResourceModifyPlanReadFailureAndDestroy(t *testing.T) {
 			}))
 			defer server.Close()
 			ctx := context.Background()
-			resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+			resourceSchema := autosenseResourceSchema(ctx)
 			configured := tfsdk.State{Schema: resourceSchema}
 			if diagnostics := configured.Set(ctx, emptyAutosenseResourceModel()); diagnostics.HasError() {
 				t.Fatal(diagnostics)
@@ -1512,7 +1537,7 @@ func TestAutosenseResourceUpdateSendsOnlyConfigured(t *testing.T) {
 	defer server.Close()
 
 	ctx := context.Background()
-	resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+	resourceSchema := autosenseResourceSchema(ctx)
 	configured := nullAutosenseResourceModel()
 	configured.AccessDiffservEnabled = types.BoolValue(true)
 	planned := nullAutosenseResourceModel()
@@ -1553,7 +1578,7 @@ func TestAutosenseResourceUpdateFiltersNestedSettings(t *testing.T) {
 	}))
 	defer server.Close()
 	ctx := context.Background()
-	resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+	resourceSchema := autosenseResourceSchema(ctx)
 	planned := nullAutosenseResourceModel()
 	planned.WaitInterval = types.Int64Value(40)
 	planned.OnboardingIsid = types.Int64Value(15999999)

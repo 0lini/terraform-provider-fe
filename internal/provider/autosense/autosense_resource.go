@@ -8,10 +8,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -19,7 +22,10 @@ import (
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
@@ -50,25 +56,83 @@ type autosenseResource struct {
 	client *client.Client
 }
 
-// autosenseResourceModel uses the generated Terraform model as resource state.
-type autosenseResourceModel = gen_rs_autosense.AutosenseModel
+// autosenseResourceModel is the generated model plus the write-only keys and
+// their versions, which the generated schema does not have.
+type autosenseResourceModel struct {
+	gen_rs_autosense.AutosenseModel
+	FabricAttachAuthKeyWo        types.String `tfsdk:"fabric_attach_auth_key_wo"`
+	FabricAttachAuthKeyWoVersion types.Int64  `tfsdk:"fabric_attach_auth_key_wo_version"`
+	IsisHelloAuthKeyWo           types.String `tfsdk:"isis_hello_auth_key_wo"`
+	IsisHelloAuthKeyWoVersion    types.Int64  `tfsdk:"isis_hello_auth_key_wo_version"`
+}
+
+// autosenseKey describes one authentication key: where the switch reports it
+// (read-only, hashed) and the write-only attribute that sets it.
+type autosenseKey struct {
+	name      string   // write-only attribute, e.g. fabric_attach_auth_key_wo
+	reported  []string // Terraform path of the reported key object
+	api       []string // API path of the key object
+	privateID string   // key in the applied-hash record (private state)
+}
+
+var (
+	fabricAttachKey = autosenseKey{
+		name:      "fabric_attach_auth_key_wo",
+		reported:  []string{"fabric_attach", "auth_key"},
+		api:       []string{"fabricAttach", "authKey"},
+		privateID: "fabricAttach",
+	}
+	isisHelloKey = autosenseKey{
+		name:      "isis_hello_auth_key_wo",
+		reported:  []string{"isis", "hello_auth", "key"},
+		api:       []string{"isis", "helloAuth", "key"},
+		privateID: "isis",
+	}
+	autosenseKeys = []autosenseKey{fabricAttachKey, isisHelloKey}
+)
+
+func (k autosenseKey) versionName() string { return k.name + "_version" }
+
+// reportedPath returns the path of the reported key object, or of one of its
+// attributes.
+func (k autosenseKey) reportedPath(attribute ...string) path.Path {
+	result := path.Root(k.reported[0])
+	for _, name := range append(slices.Clone(k.reported[1:]), attribute...) {
+		result = result.AtName(name)
+	}
+	return result
+}
 
 // emptyAutosenseResourceModel provides typed nulls for generated object values
 // so sparse API responses can be written into an initially empty Create state.
 func emptyAutosenseResourceModel() *autosenseResourceModel {
 	return &autosenseResourceModel{
-		AccessDiffservEnabled: types.BoolNull(),
-		AutoMltEnabled:        types.BoolNull(),
-		DataIsid:              types.Int64Null(),
-		DhcpDetectionEnabled:  types.BoolNull(),
-		Dot1pOverrideEnabled:  types.BoolNull(),
-		Dot1xMultihost:        gen_rs_autosense.NewDot1xMultihostValueNull(),
-		FabricAttach:          gen_rs_autosense.NewFabricAttachValueNull(),
-		Isis:                  gen_rs_autosense.NewIsisValueNull(),
-		OnboardingIsid:        types.Int64Null(),
-		Voice:                 gen_rs_autosense.NewVoiceValueNull(),
-		WaitInterval:          types.Int64Null(),
+		AutosenseModel: gen_rs_autosense.AutosenseModel{
+			AccessDiffservEnabled: types.BoolNull(),
+			AutoMltEnabled:        types.BoolNull(),
+			DataIsid:              types.Int64Null(),
+			DhcpDetectionEnabled:  types.BoolNull(),
+			Dot1pOverrideEnabled:  types.BoolNull(),
+			Dot1xMultihost:        gen_rs_autosense.NewDot1xMultihostValueNull(),
+			FabricAttach:          gen_rs_autosense.NewFabricAttachValueNull(),
+			Isis:                  gen_rs_autosense.NewIsisValueNull(),
+			OnboardingIsid:        types.Int64Null(),
+			Voice:                 gen_rs_autosense.NewVoiceValueNull(),
+			WaitInterval:          types.Int64Null(),
+		},
+		FabricAttachAuthKeyWo:        types.StringNull(),
+		FabricAttachAuthKeyWoVersion: types.Int64Null(),
+		IsisHelloAuthKeyWo:           types.StringNull(),
+		IsisHelloAuthKeyWoVersion:    types.Int64Null(),
 	}
+}
+
+// autosenseResourceSchema returns the resource schema, for state built
+// outside a request.
+func autosenseResourceSchema(ctx context.Context) resourceschema.Schema {
+	var resp resource.SchemaResponse
+	(&autosenseResource{}).Schema(ctx, resource.SchemaRequest{}, &resp)
+	return resp.Schema
 }
 
 // Metadata sets the Terraform resource type name to fe_autosense.
@@ -86,7 +150,7 @@ func (r *autosenseResource) Schema(ctx context.Context, _ resource.SchemaRequest
 		"**Destroy resets the settings.** They cannot be deleted, so `terraform destroy` sets them back to the values " +
 		"below: the OpenAPI default where there is one, otherwise the provider's documented reset value. " +
 		"`auto_mlt_enabled` is reset to `false`, the OpenAPI default, although some switches ship with it enabled. " +
-		"The authentication keys (`fabric_attach.auth_key`, `isis.hello_auth`) are not reset. Settings the device's " +
+		"The authentication keys are not reset. Settings the device's " +
 		"release does not support are left alone.\n\n" +
 		"**Release support.** `auto_mlt_enabled`, `fabric_attach.proxy.auth_force_enabled`, " +
 		"`fabric_attach.proxy.ring_mgmt_cvid` and `fabric_attach.proxy.ring_mgmt_isid` require OpenAPI version " +
@@ -103,7 +167,14 @@ func (r *autosenseResource) Schema(ctx context.Context, _ resource.SchemaRequest
 		"`fabric_attach.camera.isid` = `0`, `fabric_attach.ovs.isid` = `0`, `fabric_attach.wap_type1.isid` = `0`, " +
 		"`fabric_attach.proxy.mgmt_cvid` = `0`, `fabric_attach.proxy.mgmt_isid` = `0`, " +
 		"`fabric_attach.proxy.no_auth_isid` = `0`, `fabric_attach.proxy.ring_mgmt_cvid` = `0`, " +
-		"`fabric_attach.proxy.ring_mgmt_isid` = `0`, `voice.cvid` = `0`, `voice.isid` = `0`.\n"
+		"`fabric_attach.proxy.ring_mgmt_isid` = `0`, `voice.cvid` = `0`, `voice.isid` = `0`.\n\n" +
+		"**Authentication keys are write-only.** Set them with `fabric_attach_auth_key_wo` and " +
+		"`isis_hello_auth_key_wo` (Terraform 1.11 or later): Terraform never stores them in plan or state. " +
+		"Each needs a `_wo_version`; a key is sent on create and when its version changes, so change the version " +
+		"to send a new key. `fabric_attach.auth_key` and `isis.hello_auth.key` are read-only and hold what the " +
+		"switch reports (a hash on Fabric Engine 9.4). If the switch reports another hash than after the provider's " +
+		"last write, the key was changed on the switch: the plan shows an update and apply sends the configured key " +
+		"again. Fabric Engine 9.3 reports `****`, so there a key changed on the switch is not detected.\n"
 
 	autoMlt, ok := resp.Schema.Attributes["auto_mlt_enabled"].(resourceschema.BoolAttribute)
 	if !ok {
@@ -157,12 +228,12 @@ func (r *autosenseResource) Schema(ctx context.Context, _ resource.SchemaRequest
 		resp.Diagnostics.AddError("Invalid generated AutoSense schema", "The fabric_attach.auth_key attribute is not a single nested attribute.")
 		return
 	}
-	authKey.MarkdownDescription += " Set `is_encrypted = false` and the key in clear text: Fabric Engine does not accept an " +
-		"encrypted key, and never returns it in clear text (hashed on 9.4, masked as `****` on 9.3). The provider therefore " +
-		"keeps the configured key in state instead of what the device returns, so a key changed on the device is not " +
-		"detected. Destroy does not reset the key."
-	authKey.Description = authKey.MarkdownDescription
-	fabricAttach.Attributes["auth_key"] = authKey
+	fabricAttachKeyValue, ok := authKey.Attributes["value"].(resourceschema.StringAttribute)
+	if !ok {
+		resp.Diagnostics.AddError("Invalid generated AutoSense schema", "The fabric_attach.auth_key.value attribute is not a string attribute.")
+		return
+	}
+	fabricAttach.Attributes["auth_key"] = reportedKey(authKey, fabricAttachKey)
 
 	isis, ok := resp.Schema.Attributes["isis"].(resourceschema.SingleNestedAttribute)
 	if !ok {
@@ -188,12 +259,53 @@ func (r *autosenseResource) Schema(ctx context.Context, _ resource.SchemaRequest
 		resp.Diagnostics.AddError("Invalid generated AutoSense schema", "The isis.hello_auth.key attribute is not a single nested attribute.")
 		return
 	}
-	key.MarkdownDescription += " Set `is_encrypted = false` and the key in clear text: Fabric Engine does not accept an " +
-		"encrypted key, and never returns it in clear text (hashed on 9.4, masked as `****` on 9.3). The provider therefore " +
-		"keeps the configured key in state instead of what the device returns, so a key changed on the device is not " +
-		"detected. Destroy does not reset the key."
-	key.Description = key.MarkdownDescription
-	helloAuth.Attributes["key"] = key
+	isisKeyValue, ok := key.Attributes["value"].(resourceschema.StringAttribute)
+	if !ok {
+		resp.Diagnostics.AddError("Invalid generated AutoSense schema", "The isis.hello_auth.key.value attribute is not a string attribute.")
+		return
+	}
+	helloAuth.Attributes["key"] = reportedKey(key, isisHelloKey)
+	helloAuth.MarkdownDescription += " The key is set with `isis_hello_auth_key_wo`, which is required with `hello_auth`: " +
+		"the switch takes the key together with `type` and `key_id`."
+	helloAuth.Description = helloAuth.MarkdownDescription
+	isis.Attributes["hello_auth"] = helloAuth
+
+	for _, key := range []struct {
+		autosenseKey
+		generated resourceschema.StringAttribute
+		label     string
+	}{
+		{fabricAttachKey, fabricAttachKeyValue, "Fabric Attach authentication key for auto-sense ports"},
+		{isisHelloKey, isisKeyValue, "IS-IS hello authentication key for auto-sense ports; requires `isis.hello_auth`"},
+	} {
+		resp.Schema.Attributes[key.name] = resourceschema.StringAttribute{
+			Optional:  true,
+			WriteOnly: true,
+			Sensitive: true,
+			MarkdownDescription: "The " + key.label + ", in clear text. Write-only: Terraform does not store it in plan or " +
+				"state; requires Terraform 1.11 or later. Sent on create, when `" + key.versionName() + "` changes, and " +
+				"when the switch reports another key than after the last apply. Requires `" + key.versionName() + "`. " +
+				"Destroy does not reset the key. " + key.generated.MarkdownDescription,
+			Validators: append(slices.Clone(key.generated.Validators),
+				stringvalidator.AlsoRequires(path.MatchRoot(key.versionName()))),
+		}
+		resp.Schema.Attributes[key.versionName()] = resourceschema.Int64Attribute{
+			Optional: true,
+			MarkdownDescription: "Version of `" + key.name + "`. Terraform does not compare write-only values, so change " +
+				"this number (for example increment it) to send a new key. Requires `" + key.name + "`.",
+			Validators: []validator.Int64{int64validator.AlsoRequires(path.MatchRoot(key.name))},
+		}
+	}
+	for _, key := range autosenseKeys {
+		if keyAttribute, ok := resp.Schema.Attributes[key.name].(resourceschema.StringAttribute); ok {
+			keyAttribute.Description = keyAttribute.MarkdownDescription
+			resp.Schema.Attributes[key.name] = keyAttribute
+		}
+		if version, ok := resp.Schema.Attributes[key.versionName()].(resourceschema.Int64Attribute); ok {
+			version.Description = version.MarkdownDescription
+			resp.Schema.Attributes[key.versionName()] = version
+		}
+	}
 
 	type attributeGroup struct {
 		attributes map[string]resourceschema.Attribute
@@ -244,23 +356,53 @@ func (r *autosenseResource) Schema(ctx context.Context, _ resource.SchemaRequest
 	}
 }
 
+// reportedKey makes a generated key object read-only: it holds the key as the
+// switch reports it, hashed, never the configured clear text.
+func reportedKey(object resourceschema.SingleNestedAttribute, key autosenseKey) resourceschema.SingleNestedAttribute {
+	object.Required, object.Optional, object.Computed = false, false, true
+	object.Validators = nil
+	object.PlanModifiers = []planmodifier.Object{objectplanmodifier.UseStateForUnknown()}
+	for name, attribute := range object.Attributes {
+		switch typed := attribute.(type) {
+		case resourceschema.BoolAttribute:
+			typed.Required, typed.Optional, typed.Computed = false, false, true
+			typed.Validators = nil
+			object.Attributes[name] = typed
+		case resourceschema.StringAttribute:
+			typed.Required, typed.Optional, typed.Computed = false, false, true
+			typed.Validators = nil
+			typed.Sensitive = true
+			typed.MarkdownDescription = "The key as the switch reports it: a hash on Fabric Engine 9.4, `****` on 9.3."
+			typed.Description = typed.MarkdownDescription
+			object.Attributes[name] = typed
+		}
+	}
+	object.MarkdownDescription += " Read-only: what the switch reports, a hash (`is_encrypted = true`) on Fabric Engine 9.4 " +
+		"and `****` on 9.3. Set the key with `" + key.name + "`. A reported hash that differs from the one after the " +
+		"provider's last write means the key was changed on the switch; the plan then shows an update that sends the " +
+		"configured key again."
+	object.Description = object.MarkdownDescription
+	return object
+}
+
 // autosenseKeyAttributes are the paths of the authentication keys.
 var autosenseKeyAttributes = [][]string{{"fabric_attach", "auth_key"}, {"isis", "hello_auth", "key"}}
 
-// ValidateConfig rejects an encrypted key: the OpenAPI says Fabric Engine
-// keys "cannot be set as encrypted".
+// ValidateConfig checks that the IS-IS hello key and isis.hello_auth are set
+// together: the switch takes the key with the type and key ID.
 func (r *autosenseResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	for _, key := range autosenseKeyAttributes {
-		encryptedPath := path.Root(key[0])
-		for _, name := range key[1:] {
-			encryptedPath = encryptedPath.AtName(name)
-		}
-		encryptedPath = encryptedPath.AtName("is_encrypted")
-		var encrypted types.Bool
-		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, encryptedPath, &encrypted)...)
-		if encrypted.ValueBool() {
-			resp.Diagnostics.AddAttributeError(encryptedPath, "Encrypted key not supported",
-				"Fabric Engine does not accept an encrypted key. Set is_encrypted = false and give the key in clear text; the device stores it hashed.")
+	var helloAuth gen_rs_autosense.HelloAuthValue
+	var helloKey types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("isis").AtName("hello_auth"), &helloAuth)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(isisHelloKey.name), &helloKey)...)
+	if !helloAuth.IsUnknown() && !helloKey.IsUnknown() {
+		switch {
+		case !helloAuth.IsNull() && helloKey.IsNull():
+			resp.Diagnostics.AddAttributeError(path.Root("isis").AtName("hello_auth"), "Missing IS-IS hello authentication key",
+				"The switch takes the hello authentication key together with type and key_id. Set isis_hello_auth_key_wo and isis_hello_auth_key_wo_version.")
+		case helloAuth.IsNull() && !helloKey.IsNull():
+			resp.Diagnostics.AddAttributeError(path.Root(isisHelloKey.name), "Missing isis.hello_auth",
+				"The switch takes the hello authentication key together with type and key_id. Configure isis.hello_auth with type and key_id.")
 		}
 	}
 
@@ -348,7 +490,7 @@ func (r *autosenseResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 			resp.Diagnostics.AddError("Error reading autosense settings during planning", err.Error())
 			return
 		}
-		deviceState := tfsdk.State{Schema: gen_rs_autosense.AutosenseResourceSchema(ctx)}
+		deviceState := tfsdk.State{Schema: req.Plan.Schema}
 		resp.Diagnostics.Append(r.setState(ctx, &deviceState, settings, emptyAutosenseResourceModel())...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -424,6 +566,10 @@ func (r *autosenseResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 				return false
 			}
 			for name, value := range configured {
+				if strings.HasSuffix(name, "_wo") {
+					// Write-only: never in state, and never a change by itself.
+					continue
+				}
 				storedValue, ok := stored[name]
 				if !ok || !configuredValuesMatch(value, storedValue) {
 					return false
@@ -435,6 +581,7 @@ func (r *autosenseResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	}
 	if configuredValuesMatch(req.Config.Raw, req.State.Raw) {
 		resp.Plan.Raw = req.State.Raw
+		r.planChangedKeys(ctx, req, resp)
 		return
 	}
 	metricPath := tftypes.NewAttributePath().WithAttributeName("isis").WithAttributeName("l1metric")
@@ -456,6 +603,116 @@ func (r *autosenseResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 		return
 	}
 	resp.Plan.Raw = plan
+	r.planChangedKeys(ctx, req, resp)
+}
+
+// planChangedKeys marks the reported value of each key that apply will send
+// as unknown: the switch then reports a new hash. A key is sent when its
+// version changes, when the switch reports another hash than after the
+// provider's last write (the key was changed on the switch, which plans an
+// update), and, for the IS-IS key, whenever isis.hello_auth is sent.
+func (r *autosenseResource) planChangedKeys(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	// Only an existing resource has a reported key that can go stale.
+	if req.State.Raw.IsNull() || req.Config.Schema == nil {
+		return
+	}
+	applied, diagnostics := readAppliedKeys(ctx, req.Private)
+	resp.Diagnostics.Append(diagnostics...)
+	changed := func(attributePath path.Path) bool {
+		var planned, stored attr.Value
+		resp.Diagnostics.Append(resp.Plan.GetAttribute(ctx, attributePath, &planned)...)
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, attributePath, &stored)...)
+		return planned != nil && stored != nil && !planned.Equal(stored)
+	}
+	for _, key := range autosenseKeys {
+		var configured types.String
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(key.name), &configured)...)
+		if configured.IsNull() {
+			continue
+		}
+		send := changed(path.Root(key.versionName()))
+		if key.name == isisHelloKey.name {
+			helloAuth := path.Root("isis").AtName("hello_auth")
+			send = send || changed(helloAuth.AtName("type")) || changed(helloAuth.AtName("key_id"))
+		}
+		if keyChanged(ctx, req.State, key, applied) {
+			send = true
+			resp.Diagnostics.AddAttributeWarning(key.reportedPath(), "Authentication key changed on the switch",
+				fmt.Sprintf("The switch reports another %s than after the last apply. Apply sends the configured %s again.",
+					strings.Join(key.reported, "."), key.name))
+		}
+		if !send {
+			continue
+		}
+		var unknown attr.Value = gen_rs_autosense.NewAuthKeyValueUnknown()
+		if key.name == isisHelloKey.name {
+			unknown = gen_rs_autosense.NewKeyValueUnknown()
+		}
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, key.reportedPath(), unknown)...)
+	}
+}
+
+// appliedKeysPrivateKey is the private-state key of appliedKeys.
+const appliedKeysPrivateKey = "applied_key_hashes"
+
+// appliedKeys maps autosenseKey.privateID to the key hash the switch
+// reported after the provider last sent that key.
+type appliedKeys map[string]string
+
+// isNil reports whether value is nil, also a nil pointer in an interface:
+// requests built outside Terraform (unit tests) carry no private state.
+func isNil(value any) bool {
+	if value == nil {
+		return true
+	}
+	reflected := reflect.ValueOf(value)
+	return reflected.Kind() == reflect.Pointer && reflected.IsNil()
+}
+
+type privateState interface {
+	GetKey(ctx context.Context, key string) ([]byte, diag.Diagnostics)
+}
+
+func readAppliedKeys(ctx context.Context, private privateState) (appliedKeys, diag.Diagnostics) {
+	applied := appliedKeys{}
+	if isNil(private) {
+		return applied, nil
+	}
+	raw, diagnostics := private.GetKey(ctx, appliedKeysPrivateKey)
+	if diagnostics.HasError() || len(raw) == 0 {
+		return applied, diagnostics
+	}
+	if err := json.Unmarshal(raw, &applied); err != nil {
+		// Unreadable: start over, as after an import.
+		return appliedKeys{}, diagnostics
+	}
+	return applied, diagnostics
+}
+
+type attributeGetter interface {
+	GetAttribute(ctx context.Context, p path.Path, target interface{}) diag.Diagnostics
+}
+
+// reportedHash returns the key value the switch reported, as kept in state.
+// An unreadable value counts as none: there is then nothing to compare.
+func reportedHash(ctx context.Context, state attributeGetter, key autosenseKey) string {
+	var value types.String
+	if diagnostics := state.GetAttribute(ctx, key.reportedPath("value"), &value); diagnostics.HasError() {
+		return ""
+	}
+	return value.ValueString()
+}
+
+// keyChanged reports whether the switch reports another hash for key than
+// after the provider's last write. Without a record (after an import or
+// before the key was first sent) there is nothing to compare.
+func keyChanged(ctx context.Context, state attributeGetter, key autosenseKey, applied appliedKeys) bool {
+	recorded, ok := applied[key.privateID]
+	if !ok || recorded == "" {
+		return false
+	}
+	reported := reportedHash(ctx, state, key)
+	return reported != "" && reported != recorded
 }
 
 // ImportState adopts the singleton settings using the import ID "global".
@@ -714,50 +971,133 @@ func (r *autosenseResource) versionedSettings(settings map[string]any, reject bo
 }
 
 // setState converts a raw API response into the whole fe_autosense state and
-// writes it once, so a conversion error leaves the state unchanged. prior is
-// the plan or state being refreshed: its keys are kept.
+// writes it once, so a conversion error leaves the state unchanged. The keys
+// are stored as the switch reports them (hashed); prior is the plan or state
+// being refreshed, and its key versions are kept. Write-only keys are never
+// stored.
 func (r *autosenseResource) setState(ctx context.Context, state *tfsdk.State, settings map[string]any, prior *autosenseResourceModel) diag.Diagnostics {
+	var diagnostics diag.Diagnostics
 	r.versionedSettings(settings, false)
-	configured, diagnostics := r.requestBody(ctx, prior)
-	if diagnostics.HasError() {
-		return diagnostics
-	}
-	autosenseKeepKeys(settings, configured)
 	values := terraformAttributeMap(settings)
-	autosenseSetState(ctx, state, gen_rs_autosense.AutosenseResourceSchema(ctx).Type(), values, &diagnostics)
+	for name, version := range map[string]types.Int64{
+		fabricAttachKey.versionName(): prior.FabricAttachAuthKeyWoVersion,
+		isisHelloKey.versionName():    prior.IsisHelloAuthKeyWoVersion,
+	} {
+		if !version.IsNull() && !version.IsUnknown() {
+			values[name] = version.ValueInt64()
+		}
+	}
+	schema := state.Schema
+	if schema == nil {
+		schema = autosenseResourceSchema(ctx)
+		state.Schema = schema
+	}
+	autosenseSetState(ctx, state, schema.Type(), values, &diagnostics)
 	return diagnostics
 }
 
-// autosenseKeepKeys puts the configured authentication keys into settings in
-// place of what the device returns. The device returns a key hashed, so a key
-// configured in clear text never reads back the same (Device_check_results.md
-// F-3); without this every plan would show a change.
-func autosenseKeepKeys(settings, configured map[string]any) {
-	lookup := func(settings map[string]any, names []string) (any, bool) {
-		var value any = settings
-		for _, name := range names {
+// withoutKeys removes the key objects from a request body built from a
+// model: in a model they are what the switch reported, never what to send.
+func withoutKeys(body map[string]any) map[string]any {
+	for _, key := range autosenseKeys {
+		parent := body
+		for _, name := range key.api[:len(key.api)-1] {
+			next, ok := parent[name].(map[string]any)
+			if !ok {
+				parent = nil
+				break
+			}
+			parent = next
+		}
+		if parent != nil {
+			delete(parent, key.api[len(key.api)-1])
+		}
+	}
+	return body
+}
+
+// addKeys adds the configured write-only keys to body: a key in send, and the
+// IS-IS key whenever body holds isis.helloAuth, which the switch takes whole.
+// planned supplies the hello-auth type and key ID.
+func addKeys(ctx context.Context, body map[string]any, config *autosenseResourceModel, planned attributeGetter, send map[string]bool) diag.Diagnostics {
+	var diagnostics diag.Diagnostics
+	object := func(parent map[string]any, name string) map[string]any {
+		child, ok := parent[name].(map[string]any)
+		if !ok {
+			child = map[string]any{}
+			parent[name] = child
+		}
+		return child
+	}
+	clearText := func(value types.String) map[string]any {
+		return map[string]any{"isEncrypted": false, "value": value.ValueString()}
+	}
+	if send[fabricAttachKey.name] && !config.FabricAttachAuthKeyWo.IsNull() {
+		object(body, "fabricAttach")["authKey"] = clearText(config.FabricAttachAuthKeyWo)
+	}
+	isis, _ := body["isis"].(map[string]any)
+	_, helloAuthSent := isis["helloAuth"]
+	if (!send[isisHelloKey.name] && !helloAuthSent) || config.IsisHelloAuthKeyWo.IsNull() {
+		return diagnostics
+	}
+	var helloType types.String
+	var keyID types.Int64
+	diagnostics.Append(planned.GetAttribute(ctx, path.Root("isis").AtName("hello_auth").AtName("type"), &helloType)...)
+	diagnostics.Append(planned.GetAttribute(ctx, path.Root("isis").AtName("hello_auth").AtName("key_id"), &keyID)...)
+	if diagnostics.HasError() {
+		return diagnostics
+	}
+	if helloType.IsNull() || helloType.IsUnknown() || keyID.IsNull() || keyID.IsUnknown() {
+		diagnostics.AddAttributeError(path.Root("isis").AtName("hello_auth"), "Unknown IS-IS hello authentication",
+			"isis.hello_auth type and key_id must be known to send the hello authentication key.")
+		return diagnostics
+	}
+	object(body, "isis")["helloAuth"] = map[string]any{
+		"type":  helloType.ValueString(),
+		"keyId": keyID.ValueInt64(),
+		"key":   clearText(config.IsisHelloAuthKeyWo),
+	}
+	return diagnostics
+}
+
+// recordKeys stores in private state the hash the switch now reports for each
+// key that was sent, keeping the record of the others.
+func recordKeys(ctx context.Context, private interface {
+	SetKey(ctx context.Context, key string, value []byte) diag.Diagnostics
+}, applied appliedKeys, state attributeGetter, sent map[string]bool) diag.Diagnostics {
+	var diagnostics diag.Diagnostics
+	if isNil(private) {
+		return diagnostics
+	}
+	for _, key := range autosenseKeys {
+		if sent[key.name] {
+			applied[key.privateID] = reportedHash(ctx, state, key)
+		}
+	}
+	raw, err := json.Marshal(applied)
+	if err != nil {
+		diagnostics.AddError("Error recording authentication keys", err.Error())
+		return diagnostics
+	}
+	return private.SetKey(ctx, appliedKeysPrivateKey, raw)
+}
+
+// sentKeys reports which keys body sends.
+func sentKeys(body map[string]any) map[string]bool {
+	sent := map[string]bool{}
+	for _, key := range autosenseKeys {
+		var value any = body
+		for _, name := range key.api {
 			object, ok := value.(map[string]any)
 			if !ok {
-				return nil, false
+				value = nil
+				break
 			}
-			if value, ok = object[name]; !ok || value == nil {
-				return nil, false
-			}
+			value = object[name]
 		}
-		return value, true
+		sent[key.name] = value != nil
 	}
-	for _, key := range [][]string{{"fabricAttach", "authKey"}, {"isis", "helloAuth", "key"}} {
-		value, ok := lookup(configured, key)
-		if !ok {
-			continue
-		}
-		// Only into an object the device returned: the others are null.
-		if parent, ok := lookup(settings, key[:len(key)-1]); ok {
-			if object, ok := parent.(map[string]any); ok {
-				object[key[len(key)-1]] = value
-			}
-		}
-	}
+	return sent
 }
 
 // read fetches the settings and writes them to state, keeping prior's keys. An error is the GET's; diagnostics are conversion errors.
@@ -771,8 +1111,10 @@ func (r *autosenseResource) read(ctx context.Context, state *tfsdk.State, prior 
 
 // Create adopts matching singleton settings or applies the plan with PATCH.
 func (r *autosenseResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan autosenseResourceModel
+	var plan, config autosenseResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	// Write-only keys are only in the configuration, never in the plan.
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -784,6 +1126,7 @@ func (r *autosenseResource) Create(ctx context.Context, req resource.CreateReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	body = withoutKeys(body)
 
 	existing, err := r.getSettings(ctx)
 	if err == nil || client.NotFound(err) {
@@ -794,12 +1137,21 @@ func (r *autosenseResource) Create(ctx context.Context, req resource.CreateReque
 	}
 	if err == nil {
 		body = autosenseSettingsDiff(body, existing)
-		if len(body) == 0 {
-			resp.Diagnostics.Append(r.setState(ctx, &resp.State, existing, &plan)...)
-			return
-		}
 	} else if !client.NotFound(err) {
 		resp.Diagnostics.AddError("Error checking for existing autosense settings", err.Error())
+		return
+	}
+	// A hashed key cannot be compared with the configured one: on create
+	// every configured key is sent.
+	resp.Diagnostics.Append(addKeys(ctx, body, &config, req.Plan, map[string]bool{
+		fabricAttachKey.name: true,
+		isisHelloKey.name:    true,
+	})...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if len(body) == 0 {
+		resp.Diagnostics.Append(r.setState(ctx, &resp.State, existing, &plan)...)
 		return
 	}
 
@@ -811,7 +1163,9 @@ func (r *autosenseResource) Create(ctx context.Context, req resource.CreateReque
 	resp.Diagnostics.Append(diagnostics...)
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading autosense settings after create", err.Error())
+		return
 	}
+	resp.Diagnostics.Append(recordKeys(ctx, resp.Private, appliedKeys{}, resp.State, sentKeys(body))...)
 }
 
 // Read refreshes global settings and removes state when the endpoint is absent.
@@ -858,6 +1212,7 @@ func (r *autosenseResource) Update(ctx context.Context, req resource.UpdateReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	planned, configured = withoutKeys(planned), withoutKeys(configured)
 	var configuredOnly func(planned, configured map[string]any) map[string]any
 	configuredOnly = func(planned, configured map[string]any) map[string]any {
 		body := make(map[string]any)
@@ -888,21 +1243,27 @@ func (r *autosenseResource) Update(ctx context.Context, req resource.UpdateReque
 		}
 	}
 	if err == nil {
-		// The device returns keys hashed: compare the planned keys with the
-		// keys in state, so an unchanged key is not sent again.
-		stateBody, stateDiagnostics := r.requestBody(ctx, &state)
-		resp.Diagnostics.Append(stateDiagnostics...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-		autosenseKeepKeys(existing, stateBody)
 		body = autosenseSettingsDiff(body, existing)
-		if len(body) == 0 {
-			resp.Diagnostics.Append(r.setState(ctx, &resp.State, existing, &plan)...)
-			return
-		}
 	} else if !client.NotFound(err) {
 		resp.Diagnostics.AddError("Error checking existing autosense settings", err.Error())
+		return
+	}
+	// A key is sent again when its version changes, or when the switch
+	// reports another hash than after the last write (changed on the switch).
+	applied, diagnostics := readAppliedKeys(ctx, req.Private)
+	resp.Diagnostics.Append(diagnostics...)
+	send := map[string]bool{
+		fabricAttachKey.name: !plan.FabricAttachAuthKeyWoVersion.Equal(state.FabricAttachAuthKeyWoVersion) ||
+			keyChanged(ctx, req.State, fabricAttachKey, applied),
+		isisHelloKey.name: !plan.IsisHelloAuthKeyWoVersion.Equal(state.IsisHelloAuthKeyWoVersion) ||
+			keyChanged(ctx, req.State, isisHelloKey, applied),
+	}
+	resp.Diagnostics.Append(addKeys(ctx, body, &config, req.Plan, send)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if len(body) == 0 {
+		resp.Diagnostics.Append(r.setState(ctx, &resp.State, existing, &plan)...)
 		return
 	}
 
@@ -914,7 +1275,9 @@ func (r *autosenseResource) Update(ctx context.Context, req resource.UpdateReque
 	resp.Diagnostics.Append(diagnostics...)
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading autosense settings after update", err.Error())
+		return
 	}
+	resp.Diagnostics.Append(recordKeys(ctx, resp.Private, applied, resp.State, sentKeys(body))...)
 }
 
 // Delete resets global Autosense settings to autosenseDefaults because the

@@ -1651,16 +1651,15 @@
       },
       "fabric_attach.auth_key": {
         "type": "nested single",
-        "optional": true,
         "computed": true
       },
       "fabric_attach.auth_key.is_encrypted": {
         "type": "tftypes.Bool",
-        "required": true
+        "computed": true
       },
       "fabric_attach.auth_key.value": {
         "type": "tftypes.String",
-        "required": true,
+        "computed": true,
         "sensitive": true
       },
       "fabric_attach.camera": {
@@ -1748,6 +1747,15 @@
         "optional": true,
         "computed": true
       },
+      "fabric_attach_auth_key_wo": {
+        "type": "tftypes.String",
+        "optional": true,
+        "sensitive": true
+      },
+      "fabric_attach_auth_key_wo_version": {
+        "type": "tftypes.Number",
+        "optional": true
+      },
       "isis": {
         "type": "nested single",
         "optional": true,
@@ -1760,15 +1768,15 @@
       },
       "isis.hello_auth.key": {
         "type": "nested single",
-        "required": true
+        "computed": true
       },
       "isis.hello_auth.key.is_encrypted": {
         "type": "tftypes.Bool",
-        "required": true
+        "computed": true
       },
       "isis.hello_auth.key.value": {
         "type": "tftypes.String",
-        "required": true,
+        "computed": true,
         "sensitive": true
       },
       "isis.hello_auth.key_id": {
@@ -1788,6 +1796,15 @@
         "type": "tftypes.Bool",
         "optional": true,
         "computed": true
+      },
+      "isis_hello_auth_key_wo": {
+        "type": "tftypes.String",
+        "optional": true,
+        "sensitive": true
+      },
+      "isis_hello_auth_key_wo_version": {
+        "type": "tftypes.Number",
+        "optional": true
       },
       "onboarding_isid": {
         "type": "tftypes.Number",

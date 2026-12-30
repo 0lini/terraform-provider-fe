@@ -14,15 +14,16 @@ resource "fe_autosense" "this" {
 
   fabric_attach = {
     msg_auth_enabled = true
-    # Fabric Engine stores the key hashed; give it in clear text.
-    auth_key = {
-      is_encrypted = false
-      value        = var.fabric_attach_auth_key
-    }
   }
+
+  # Write-only (Terraform 1.11 or later): the key is sent to the switch but
+  # never stored in plan or state. Change the version to send a new key.
+  fabric_attach_auth_key_wo         = var.fabric_attach_auth_key
+  fabric_attach_auth_key_wo_version = 1
 }
 
 variable "fabric_attach_auth_key" {
   type      = string
   sensitive = true
+  ephemeral = true
 }

@@ -5,10 +5,11 @@ subcategory: ""
 description: |-
   Manages the global auto-sense settings of a Fabric Engine switch.
   Create adopts the switch's settings. The settings always exist, so create sends only the configured settings that differ from the switch, and settings left out keep their current value. Declare at most one fe_autosense per switch.
-  Destroy resets the settings. They cannot be deleted, so terraform destroy sets them back to the values below: the OpenAPI default where there is one, otherwise the provider's documented reset value. auto_mlt_enabled is reset to false, the OpenAPI default, although some switches ship with it enabled. The authentication keys (fabric_attach.auth_key, isis.hello_auth) are not reset. Settings the device's release does not support are left alone.
+  Destroy resets the settings. They cannot be deleted, so terraform destroy sets them back to the values below: the OpenAPI default where there is one, otherwise the provider's documented reset value. auto_mlt_enabled is reset to false, the OpenAPI default, although some switches ship with it enabled. The authentication keys are not reset. Settings the device's release does not support are left alone.
   Release support. auto_mlt_enabled, fabric_attach.proxy.auth_force_enabled, fabric_attach.proxy.ring_mgmt_cvid and fabric_attach.proxy.ring_mgmt_isid require OpenAPI version 0.1.12.1 or later. Setting one of them on an older device is an error; on read they are null.
   From the OpenAPI default: access_diffserv_enabled = true, auto_mlt_enabled = false, dhcp_detection_enabled = true, dot1p_override_enabled = true, fabric_attach.camera.dot1x_status = "AUTO", fabric_attach.msg_auth_enabled = true, fabric_attach.ovs.status = "AUTO", fabric_attach.proxy.auth_force_enabled = false, fabric_attach.wap_type1.status = "AUTO", voice.dot1x_lldp_auth_enabled = false.
   No OpenAPI default, provider reset value: data_isid = 0, onboarding_isid = 15999999, wait_interval = 35, dot1x_multihost.eap_mac_max = 4, dot1x_multihost.mac_max = 4, dot1x_multihost.non_eap_mac_max = 4, isis.l1metric = 10, isis.l1metric_auto_enabled = true, fabric_attach.camera.isid = 0, fabric_attach.ovs.isid = 0, fabric_attach.wap_type1.isid = 0, fabric_attach.proxy.mgmt_cvid = 0, fabric_attach.proxy.mgmt_isid = 0, fabric_attach.proxy.no_auth_isid = 0, fabric_attach.proxy.ring_mgmt_cvid = 0, fabric_attach.proxy.ring_mgmt_isid = 0, voice.cvid = 0, voice.isid = 0.
+  Authentication keys are write-only. Set them with fabric_attach_auth_key_wo and isis_hello_auth_key_wo (Terraform 1.11 or later): Terraform never stores them in plan or state. Each needs a _wo_version; a key is sent on create and when its version changes, so change the version to send a new key. fabric_attach.auth_key and isis.hello_auth.key are read-only and hold what the switch reports (a hash on Fabric Engine 9.4). If the switch reports another hash than after the provider's last write, the key was changed on the switch: the plan shows an update and apply sends the configured key again. Fabric Engine 9.3 reports ****, so there a key changed on the switch is not detected.
 ---
 
 # fe_autosense (Resource)
@@ -17,13 +18,15 @@ Manages the global auto-sense settings of a Fabric Engine switch.
 
 **Create adopts the switch's settings.** The settings always exist, so create sends only the configured settings that differ from the switch, and settings left out keep their current value. Declare at most one `fe_autosense` per switch.
 
-**Destroy resets the settings.** They cannot be deleted, so `terraform destroy` sets them back to the values below: the OpenAPI default where there is one, otherwise the provider's documented reset value. `auto_mlt_enabled` is reset to `false`, the OpenAPI default, although some switches ship with it enabled. The authentication keys (`fabric_attach.auth_key`, `isis.hello_auth`) are not reset. Settings the device's release does not support are left alone.
+**Destroy resets the settings.** They cannot be deleted, so `terraform destroy` sets them back to the values below: the OpenAPI default where there is one, otherwise the provider's documented reset value. `auto_mlt_enabled` is reset to `false`, the OpenAPI default, although some switches ship with it enabled. The authentication keys are not reset. Settings the device's release does not support are left alone.
 
 **Release support.** `auto_mlt_enabled`, `fabric_attach.proxy.auth_force_enabled`, `fabric_attach.proxy.ring_mgmt_cvid` and `fabric_attach.proxy.ring_mgmt_isid` require OpenAPI version 0.1.12.1 or later. Setting one of them on an older device is an error; on read they are null.
 
 From the OpenAPI default: `access_diffserv_enabled` = `true`, `auto_mlt_enabled` = `false`, `dhcp_detection_enabled` = `true`, `dot1p_override_enabled` = `true`, `fabric_attach.camera.dot1x_status` = `"AUTO"`, `fabric_attach.msg_auth_enabled` = `true`, `fabric_attach.ovs.status` = `"AUTO"`, `fabric_attach.proxy.auth_force_enabled` = `false`, `fabric_attach.wap_type1.status` = `"AUTO"`, `voice.dot1x_lldp_auth_enabled` = `false`.
 
 No OpenAPI default, provider reset value: `data_isid` = `0`, `onboarding_isid` = `15999999`, `wait_interval` = `35`, `dot1x_multihost.eap_mac_max` = `4`, `dot1x_multihost.mac_max` = `4`, `dot1x_multihost.non_eap_mac_max` = `4`, `isis.l1metric` = `10`, `isis.l1metric_auto_enabled` = `true`, `fabric_attach.camera.isid` = `0`, `fabric_attach.ovs.isid` = `0`, `fabric_attach.wap_type1.isid` = `0`, `fabric_attach.proxy.mgmt_cvid` = `0`, `fabric_attach.proxy.mgmt_isid` = `0`, `fabric_attach.proxy.no_auth_isid` = `0`, `fabric_attach.proxy.ring_mgmt_cvid` = `0`, `fabric_attach.proxy.ring_mgmt_isid` = `0`, `voice.cvid` = `0`, `voice.isid` = `0`.
+
+**Authentication keys are write-only.** Set them with `fabric_attach_auth_key_wo` and `isis_hello_auth_key_wo` (Terraform 1.11 or later): Terraform never stores them in plan or state. Each needs a `_wo_version`; a key is sent on create and when its version changes, so change the version to send a new key. `fabric_attach.auth_key` and `isis.hello_auth.key` are read-only and hold what the switch reports (a hash on Fabric Engine 9.4). If the switch reports another hash than after the provider's last write, the key was changed on the switch: the plan shows an update and apply sends the configured key again. Fabric Engine 9.3 reports `****`, so there a key changed on the switch is not detected.
 
 ## Example Usage
 
@@ -44,17 +47,18 @@ resource "fe_autosense" "this" {
 
   fabric_attach = {
     msg_auth_enabled = true
-    # Fabric Engine stores the key hashed; give it in clear text.
-    auth_key = {
-      is_encrypted = false
-      value        = var.fabric_attach_auth_key
-    }
   }
+
+  # Write-only (Terraform 1.11 or later): the key is sent to the switch but
+  # never stored in plan or state. Change the version to send a new key.
+  fabric_attach_auth_key_wo         = var.fabric_attach_auth_key
+  fabric_attach_auth_key_wo_version = 1
 }
 
 variable "fabric_attach_auth_key" {
   type      = string
   sensitive = true
+  ephemeral = true
 }
 ```
 
@@ -63,6 +67,8 @@ variable "fabric_attach_auth_key" {
 
 ### Optional
 
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
 - `access_diffserv_enabled` (Boolean) Set the diff-srv type as 'access' for auto-sense ports.
 - `auto_mlt_enabled` (Boolean) Enable auto MLT functionality for auto-sense. Requires OpenAPI version 0.1.12.1 or later; on an older device setting it is an error and it reads as null.
 - `data_isid` (Number) Specifies the data I-SID used by auto-sense ports. A value of 0 means the I-SID is not set. The I-SID must already exist on the device (for example a VLAN I-SID); the device refuses one that does not.
@@ -70,7 +76,11 @@ variable "fabric_attach_auth_key" {
 - `dot1p_override_enabled` (Boolean) Enable 802.1p Override for auto-sense ports.
 - `dot1x_multihost` (Attributes) This object represents the global auto-sense  multihost settings. (see [below for nested schema](#nestedatt--dot1x_multihost))
 - `fabric_attach` (Attributes) This object represents the global auto-sense fabric attach settings. (see [below for nested schema](#nestedatt--fabric_attach))
+- `fabric_attach_auth_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) The Fabric Attach authentication key for auto-sense ports, in clear text. Write-only: Terraform does not store it in plan or state; requires Terraform 1.11 or later. Sent on create, when `fabric_attach_auth_key_wo_version` changes, and when the switch reports another key than after the last apply. Requires `fabric_attach_auth_key_wo_version`. Destroy does not reset the key. The fabric attach authentication key for auto-sense ports. The maximum length for configuration of a cleartext password is 32 characters. The maximum length of 512 characters accommodates the longest possible encrypted password. On Fabric Engine (VOSS), the fabric attach authentication key for auto-sense ports cannot be set as encrypted and will always be hashed on retrieval.
+- `fabric_attach_auth_key_wo_version` (Number) Version of `fabric_attach_auth_key_wo`. Terraform does not compare write-only values, so change this number (for example increment it) to send a new key. Requires `fabric_attach_auth_key_wo`.
 - `isis` (Attributes) This object represents the global auto-sense ISIS settings. (see [below for nested schema](#nestedatt--isis))
+- `isis_hello_auth_key_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) The IS-IS hello authentication key for auto-sense ports; requires `isis.hello_auth`, in clear text. Write-only: Terraform does not store it in plan or state; requires Terraform 1.11 or later. Sent on create, when `isis_hello_auth_key_wo_version` changes, and when the switch reports another key than after the last apply. Requires `isis_hello_auth_key_wo_version`. Destroy does not reset the key. The ISIS HelloAuth key for auto-sense ports. The maximum length for configuration of a cleartext password is 16 characters. The maximum length of 512 characters accommodates the longest possible encrypted password. On Fabric Engine (VOSS), the ISIS HelloAuth key for auto-sense ports cannot be set as encrypted and will always be hashed on retrieval.
+- `isis_hello_auth_key_wo_version` (Number) Version of `isis_hello_auth_key_wo`. Terraform does not compare write-only values, so change this number (for example increment it) to send a new key. Requires `isis_hello_auth_key_wo`.
 - `onboarding_isid` (Number) Specifies the onboarding I-SID used by auto-sense ports. A value of 0 means the I-SID is not set. The I-SID must already exist on the device (for example a VLAN I-SID); the device refuses one that does not.
 - `voice` (Attributes) This object represents the global auto-sense voice settings. (see [below for nested schema](#nestedatt--voice))
 - `wait_interval` (Number) Specifies the wait interval in seconds for the 'WAIT' state of auto-sense's finite state machine.
@@ -90,21 +100,15 @@ Optional:
 
 Optional:
 
-- `auth_key` (Attributes) Fabric attach authentication key for auto-sense ports. Set `is_encrypted = false` and the key in clear text: Fabric Engine does not accept an encrypted key, and never returns it in clear text (hashed on 9.4, masked as `****` on 9.3). The provider therefore keeps the configured key in state instead of what the device returns, so a key changed on the device is not detected. Destroy does not reset the key. (see [below for nested schema](#nestedatt--fabric_attach--auth_key))
 - `camera` (Attributes) This object represents the global auto-sense fabric attach camera settings. (see [below for nested schema](#nestedatt--fabric_attach--camera))
 - `msg_auth_enabled` (Boolean) Enable fabric attach MsgAuth for auto-sense ports.
 - `ovs` (Attributes) This object represents the global auto-sense fabric attach open virtual switch settings(OVS). (see [below for nested schema](#nestedatt--fabric_attach--ovs))
 - `proxy` (Attributes) This object represents the global auto-sense fabric attach proxy settings. (see [below for nested schema](#nestedatt--fabric_attach--proxy))
 - `wap_type1` (Attributes) This object represents the global auto-sense fabric attach proxy settings. (see [below for nested schema](#nestedatt--fabric_attach--wap_type1))
 
-<a id="nestedatt--fabric_attach--auth_key"></a>
-### Nested Schema for `fabric_attach.auth_key`
+Read-Only:
 
-Required:
-
-- `is_encrypted` (Boolean) Specifies if the secret is encrypted/hashed (true) or clear text (false)
-- `value` (String, Sensitive) The fabric attach authentication key for auto-sense ports. The maximum length for configuration of a cleartext password is 32 characters. The maximum length of 512 characters accommodates the longest possible encrypted password. On Fabric Engine (VOSS), the fabric attach authentication key for auto-sense ports cannot be set as encrypted and will always be hashed on retrieval.
-
+- `auth_key` (Attributes) Fabric attach authentication key for auto-sense ports. Read-only: what the switch reports, a hash (`is_encrypted = true`) on Fabric Engine 9.4 and `****` on 9.3. Set the key with `fabric_attach_auth_key_wo`. A reported hash that differs from the one after the provider's last write means the key was changed on the switch; the plan then shows an update that sends the configured key again. (see [below for nested schema](#nestedatt--fabric_attach--auth_key))
 
 <a id="nestedatt--fabric_attach--camera"></a>
 ### Nested Schema for `fabric_attach.camera`
@@ -146,13 +150,22 @@ Optional:
 - `status` (String) Specifies the fabric attach 802.1x status for WAP type-1 I-SID used by auto-sense ports. AUTO - EAPOL is enabled and based on the 802.1x authentication, traffic is allowed. FORCE_AUTHORIZED - EAPOL is disabled on the port and the port allows all traffic irrespective of 802.1x authentication.
 
 
+<a id="nestedatt--fabric_attach--auth_key"></a>
+### Nested Schema for `fabric_attach.auth_key`
+
+Read-Only:
+
+- `is_encrypted` (Boolean) Specifies if the secret is encrypted/hashed (true) or clear text (false)
+- `value` (String, Sensitive) The key as the switch reports it: a hash on Fabric Engine 9.4, `****` on 9.3.
+
+
 
 <a id="nestedatt--isis"></a>
 ### Nested Schema for `isis`
 
 Optional:
 
-- `hello_auth` (Attributes) This object represents the auto-sense ISIS HelloAuth settings. Configure ISIS HelloAuth key, key ID and type for auto-sense ports. (see [below for nested schema](#nestedatt--isis--hello_auth))
+- `hello_auth` (Attributes) This object represents the auto-sense ISIS HelloAuth settings. Configure ISIS HelloAuth key, key ID and type for auto-sense ports. The key is set with `isis_hello_auth_key_wo`, which is required with `hello_auth`: the switch takes the key together with `type` and `key_id`. (see [below for nested schema](#nestedatt--isis--hello_auth))
 - `l1metric` (Number) The ISIS l1 metric value applied to all auto-sense interfaces. Set it only with `l1metric_auto_enabled = false`: while the metric is on auto, the device sets it (10) and refuses another value.
 - `l1metric_auto_enabled` (Boolean) Specifies whether l1 metric is automatically calculated for all auto-sense interfaces.
 
@@ -161,17 +174,20 @@ Optional:
 
 Required:
 
-- `key` (Attributes) This object represents the auto-sense ISIS HelloAuth secret key. Set `is_encrypted = false` and the key in clear text: Fabric Engine does not accept an encrypted key, and never returns it in clear text (hashed on 9.4, masked as `****` on 9.3). The provider therefore keeps the configured key in state instead of what the device returns, so a key changed on the device is not detected. Destroy does not reset the key. (see [below for nested schema](#nestedatt--isis--hello_auth--key))
 - `key_id` (Number) Specifies ISIS HelloAuth key ID for auto-sense ports. This needs to be set along helloAuthType and helloAuthKey.
 - `type` (String) Set ISIS HelloAuth type for auto-sense ports.
+
+Read-Only:
+
+- `key` (Attributes) This object represents the auto-sense ISIS HelloAuth secret key. Read-only: what the switch reports, a hash (`is_encrypted = true`) on Fabric Engine 9.4 and `****` on 9.3. Set the key with `isis_hello_auth_key_wo`. A reported hash that differs from the one after the provider's last write means the key was changed on the switch; the plan then shows an update that sends the configured key again. (see [below for nested schema](#nestedatt--isis--hello_auth--key))
 
 <a id="nestedatt--isis--hello_auth--key"></a>
 ### Nested Schema for `isis.hello_auth.key`
 
-Required:
+Read-Only:
 
 - `is_encrypted` (Boolean) Specifies if the secret is encrypted/hashed (true) or clear text (false)
-- `value` (String, Sensitive) The ISIS HelloAuth key for auto-sense ports. The maximum length for configuration of a cleartext password is 16 characters. The maximum length of 512 characters accommodates the longest possible encrypted password. On Fabric Engine (VOSS), the ISIS HelloAuth key for auto-sense ports cannot be set as encrypted and will always be hashed on retrieval.
+- `value` (String, Sensitive) The key as the switch reports it: a hash on Fabric Engine 9.4, `****` on 9.3.
 
 
 
