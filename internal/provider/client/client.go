@@ -517,6 +517,16 @@ func (c *Client) apiError(ctx context.Context, method, path string, status int, 
 		Status: status,
 		Body:   c.scrub(withoutDebugLog(raw), login),
 	}
+	if !login && c.holds(string(raw), requestSecrets(ctx)) {
+		// The raw body is checked, not the one without debugLog: the message
+		// is taken from the raw body.
+		apiError.Body = echoWithheld
+		apiError.Message = echoWithheld
+		tflog.Debug(ctx, "FE API request failed", map[string]any{
+			"method": method, "path": path, "status": status, "response_body": echoWithheld,
+		})
+		return apiError
+	}
 	// The OpenAPI error format is a list, {"errors": [{"errorMessage": ...}]};
 	// a top-level errorMessage is accepted too. Requests the device's API
 	// server rejects in its own validation (for example a value out of range)
@@ -631,8 +641,15 @@ func NotFound(err error) bool {
 // Do performs a request. body may be nil. If out is non-nil and the response
 // carries a JSON body, it is decoded into out. 204/empty bodies are tolerated
 // (Fabric Engine returns 204 on most PUT/PATCH/DELETE).
+//
+// Secrets attached to ctx with WithSecrets are withheld from the error.
 func (c *Client) Do(ctx context.Context, method, path string, body, out any) error {
-	return c.egress(c.do(ctx, method, path, body, out))
+	err := c.do(ctx, method, path, body, out)
+	if err != nil && c.holds(err.Error(), requestSecrets(ctx)) {
+		// Checked before egress masks tokens, which could split a match.
+		return &sanitizedError{msg: fmt.Sprintf("FE API %s %s: %s", method, path, echoWithheld), err: err}
+	}
+	return c.egress(err)
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -686,6 +687,94 @@ func TestFailedRequestBodyIsScrubbedAndTruncated(t *testing.T) {
 	var out map[string]any
 	if err := c.Do(context.Background(), http.MethodGet, "/v0/x", nil, &out); err != nil || out["k"] != "s3cret" {
 		t.Fatalf("success body altered: %v %v", out, err)
+	}
+}
+
+func TestRequestSecretsAreWithheld(t *testing.T) {
+	const key = "fa-key 1"
+	for _, test := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"errorMessage", http.StatusBadRequest, `{"errorMessage":"invalid authKey value fa-key 1"}`},
+		{"error list", http.StatusBadRequest, `{"errors":[{"errorMessage":"bad key: fa-key 1"}]}`},
+		{"problem detail", http.StatusUnprocessableEntity, `{"title":"Bad Request","detail":"'fa-key 1' is too long - 'value'"}`},
+		{"JSON-escaped in debugLog", http.StatusBadRequest, `{"errorMessage":"rejected","debugLog":"key=\u0066a-key 1"}`},
+		{"percent-encoded text", http.StatusBadRequest, "rejected value=fa-key%201"},
+		{"not found", http.StatusNotFound, `{"errorMessage":"fa-key 1 not found"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			srv, _ := newTokenServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(test.status)
+				_, _ = w.Write([]byte(test.body))
+			})
+			c := New(srv.URL, "u", "s3cret", false)
+			ctx := WithSecrets(context.Background(), key, "")
+			err := c.Do(ctx, http.MethodPatch, "/v0/x", map[string]any{"value": key}, nil)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			for _, leak := range []string{key, "fa-key", "%20"} {
+				if strings.Contains(err.Error(), leak) {
+					t.Fatalf("error leaks the key (%q): %s", leak, err)
+				}
+			}
+			var ae *APIError
+			if !errors.As(err, &ae) || ae.Status != test.status || ae.Body != echoWithheld || ae.Message != echoWithheld {
+				t.Fatalf("API error not withheld: %#v", ae)
+			}
+			if !strings.Contains(err.Error(), fmt.Sprintf("HTTP %d", test.status)) {
+				t.Fatalf("status lost: %s", err)
+			}
+			if NotFound(err) != (test.status == http.StatusNotFound) {
+				t.Fatalf("NotFound = %v", NotFound(err))
+			}
+		})
+	}
+}
+
+func TestRequestSecretsOnlyAffectTheirRequests(t *testing.T) {
+	srv, _ := newTokenServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errorMessage":"invalid value config"}`))
+	})
+	c := New(srv.URL, "u", "s3cret", false)
+	// Without secrets, and with secrets the answer does not hold, the device's
+	// message is shown as before.
+	for _, ctx := range []context.Context{context.Background(), WithSecrets(context.Background(), "other-key")} {
+		err := c.Do(ctx, http.MethodPatch, "/v0/x", map[string]any{}, nil)
+		if err == nil || !strings.Contains(err.Error(), "invalid value config") {
+			t.Fatalf("message not shown: %v", err)
+		}
+	}
+	if WithSecrets(context.Background()) != context.Background() {
+		t.Fatal("WithSecrets without secrets must return ctx unchanged")
+	}
+	ctx := WithSecrets(WithSecrets(context.Background(), "a"), "b", "a")
+	if got := requestSecrets(ctx); !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("requestSecrets = %q", got)
+	}
+}
+
+func TestRequestSecretsWithheldFromDecodeErrors(t *testing.T) {
+	// A decoding error quotes a number it cannot store, so a numeric key the
+	// device echoes in a successful answer reaches the error text.
+	const key = "987654321098"
+	srv, _ := newTokenServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"n": ` + key + `}`))
+	})
+	c := New(srv.URL, "u", "s3cret", false)
+	var out struct {
+		N int8 `json:"n"`
+	}
+	err := c.Do(context.Background(), http.MethodPatch, "/v0/x", map[string]any{}, &out)
+	if err == nil || !strings.Contains(err.Error(), key) {
+		t.Fatalf("test premise: the number should be quoted without WithSecrets: %v", err)
+	}
+	err = c.Do(WithSecrets(context.Background(), key), http.MethodPatch, "/v0/x", map[string]any{}, &out)
+	if err == nil || strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), echoWithheld) {
+		t.Fatalf("decode error leaks the key: %v", err)
 	}
 }
 

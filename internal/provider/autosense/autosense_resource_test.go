@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1588,5 +1589,82 @@ func TestAutosenseResourceUpdateFiltersNestedSettings(t *testing.T) {
 	want := jsonRoundTrip(map[string]any{"waitInterval": 40, "isis": map[string]any{"l1MetricAutoEnabled": false}})
 	if !reflect.DeepEqual(patched, want) {
 		t.Errorf("PATCH body = %#v, want %#v", patched, want)
+	}
+}
+
+func TestAutosenseKeyValues(t *testing.T) {
+	body := map[string]any{
+		"fabricAttach": map[string]any{"authKey": map[string]any{"isEncrypted": false, "value": "clear-1"}},
+		"isis": map[string]any{
+			"helloAuth": map[string]any{"key": map[string]any{"isEncrypted": false, "value": "clear-2"}, "keyId": 1},
+		},
+		"waitInterval": 35,
+	}
+	if got := autosenseKeyValues(body); !slices.Equal(got, []string{"clear-1", "clear-2"}) {
+		t.Fatalf("autosenseKeyValues = %q", got)
+	}
+	for _, body := range []map[string]any{
+		nil,
+		{"waitInterval": 35},
+		{"fabricAttach": "not an object"},
+		{"fabricAttach": map[string]any{"authKey": map[string]any{"value": ""}}},
+		{"isis": map[string]any{"helloAuth": map[string]any{"key": nil}}},
+	} {
+		if got := autosenseKeyValues(body); len(got) != 0 {
+			t.Fatalf("autosenseKeyValues(%v) = %q, want none", body, got)
+		}
+	}
+}
+
+// TestAutosenseResourceRejectedKeyIsNotShown checks that a device answer
+// echoing a rejected key does not reach the diagnostic: Sensitive hides the
+// key in plan output, not in diagnostic text.
+func TestAutosenseResourceRejectedKeyIsNotShown(t *testing.T) {
+	ctx := context.Background()
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch {
+		case request.URL.Path == "/v0/state/openapi":
+			fmt.Fprint(response, `{"application":"0.1.15.9"}`)
+		case request.Method == http.MethodGet && request.URL.Path == autosenseBasePath:
+			fmt.Fprint(response, `{"waitInterval": 35}`)
+		case request.Method == http.MethodPatch && request.URL.Path == autosenseBasePath:
+			response.WriteHeader(http.StatusBadRequest)
+			fmt.Fprint(response, `{"errorMessage":"invalid authKey value clear-1 (too long)"}`)
+		default:
+			http.Error(response, "unexpected request", http.StatusTeapot)
+		}
+	}))
+	defer server.Close()
+	instance := &autosenseResource{client: client.New(server.URL, "", "", false)}
+	resourceSchema := gen_rs_autosense.AutosenseResourceSchema(ctx)
+
+	state := tfsdk.State{Schema: resourceSchema}
+	settings := map[string]any{
+		"waitInterval": json.Number("40"),
+		"fabricAttach": map[string]any{"authKey": map[string]any{"isEncrypted": false, "value": "clear-1"}},
+	}
+	if diagnostics := instance.setState(ctx, &state, settings, nullAutosenseResourceModel()); diagnostics.HasError() {
+		t.Fatal(diagnostics)
+	}
+	var model autosenseResourceModel
+	if diagnostics := state.Get(ctx, &model); diagnostics.HasError() {
+		t.Fatal(diagnostics)
+	}
+	plan := tfsdk.Plan{Schema: resourceSchema}
+	if diagnostics := plan.Set(ctx, model); diagnostics.HasError() {
+		t.Fatal(diagnostics)
+	}
+
+	response := resource.CreateResponse{State: tfsdk.State{Schema: resourceSchema}}
+	instance.Create(ctx, resource.CreateRequest{Plan: plan}, &response)
+	if !response.Diagnostics.HasError() {
+		t.Fatal("expected the rejected PATCH to fail")
+	}
+	for _, diagnostic := range response.Diagnostics {
+		if text := diagnostic.Summary() + " " + diagnostic.Detail(); strings.Contains(text, "clear-1") {
+			t.Fatalf("diagnostic shows the key: %s", text)
+		} else if !strings.Contains(text, "HTTP 400") {
+			t.Fatalf("diagnostic lost the status: %s", text)
+		}
 	}
 }

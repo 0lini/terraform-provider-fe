@@ -760,6 +760,31 @@ func autosenseKeepKeys(settings, configured map[string]any) {
 	}
 }
 
+// autosenseKeyValues returns the authentication key values in a request body,
+// so that an answer echoing one is withheld from errors and logs (see
+// client.WithSecrets). Sensitive hides them only in plan output, not in the
+// text of a diagnostic.
+func autosenseKeyValues(body map[string]any) []string {
+	var values []string
+	for _, key := range [][]string{{"fabricAttach", "authKey"}, {"isis", "helloAuth", "key"}} {
+		var value any = body
+		for _, name := range key {
+			object, ok := value.(map[string]any)
+			if !ok {
+				value = nil
+				break
+			}
+			value = object[name]
+		}
+		if object, ok := value.(map[string]any); ok {
+			if secret, ok := object["value"].(string); ok && secret != "" {
+				values = append(values, secret)
+			}
+		}
+	}
+	return values
+}
+
 // read fetches the settings and writes them to state, keeping prior's keys. An error is the GET's; diagnostics are conversion errors.
 func (r *autosenseResource) read(ctx context.Context, state *tfsdk.State, prior *autosenseResourceModel) (diag.Diagnostics, error) {
 	settings, err := r.getSettings(ctx)
@@ -803,7 +828,7 @@ func (r *autosenseResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 
-	if err := r.client.Do(ctx, http.MethodPatch, autosenseBasePath, body, nil); err != nil {
+	if err := r.client.Do(client.WithSecrets(ctx, autosenseKeyValues(body)...), http.MethodPatch, autosenseBasePath, body, nil); err != nil {
 		resp.Diagnostics.AddError("Error creating autosense settings", err.Error())
 		return
 	}
@@ -906,7 +931,7 @@ func (r *autosenseResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
-	if err := r.client.Do(ctx, http.MethodPatch, autosenseBasePath, body, nil); err != nil {
+	if err := r.client.Do(client.WithSecrets(ctx, autosenseKeyValues(body)...), http.MethodPatch, autosenseBasePath, body, nil); err != nil {
 		resp.Diagnostics.AddError("Error updating autosense settings", err.Error())
 		return
 	}

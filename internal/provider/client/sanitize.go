@@ -9,6 +9,9 @@
 // What is looked for:
 //   - Every token this client has held, in any text. Tokens are long random
 //     strings, so they never match ordinary text by coincidence.
+//   - Secrets a caller attaches to one request with WithSecrets (the
+//     fe_autosense authentication keys), only in what answers that request,
+//     for the same reason as the password below; the text is withheld.
 //   - The password, only in the answer to the token exchange (loginText), the
 //     one request that carries it. Anywhere else the password can only match
 //     by coincidence, inside an API path or a device message ("config" in
@@ -194,11 +197,51 @@ func (c *Client) holdsPassword(text string) bool {
 	if c.pass == "" {
 		return false
 	}
-	forms := secretForms([]string{c.pass})
+	return c.holds(text, []string{c.pass})
+}
+
+// holds reports whether text holds any of secrets in any spelling, examining
+// all the text sanitize can show (see holdsPassword). It fails closed.
+func (c *Client) holds(text string, secrets []string) bool {
+	forms := secretForms(secrets)
+	if len(forms) == 0 {
+		return false
+	}
 	examined, _, _ := sanitizeWindow(text, append(secretForms(c.heldTokens()), forms...))
 	spans, ok := maskSpans(examined, forms)
 	return !ok || len(spans) > 0
 }
+
+type requestSecretsKey struct{}
+
+// WithSecrets returns a context that marks secrets as sent by the requests
+// made with it, such as an authentication key in a PATCH body. If the
+// device's answer to such a request, or the error it fails with, holds one of
+// them in any spelling, that text is withheld from errors and debug logs. As
+// for the password, it is withheld rather than masked: these secrets may be
+// short and chosen by a person, so a masked part of a known device message
+// would show which characters they hold. Empty secrets are ignored.
+func WithSecrets(ctx context.Context, secrets ...string) context.Context {
+	kept := slices.Clone(requestSecrets(ctx))
+	for _, secret := range secrets {
+		if secret != "" && !slices.Contains(kept, secret) {
+			kept = append(kept, secret)
+		}
+	}
+	if len(kept) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, requestSecretsKey{}, kept)
+}
+
+func requestSecrets(ctx context.Context) []string {
+	secrets, _ := ctx.Value(requestSecretsKey{}).([]string)
+	return secrets
+}
+
+// echoWithheld replaces text answering a request that holds one of the
+// secrets the request sent (see WithSecrets).
+const echoWithheld = "(the device's answer is not shown: it contains a secret sent in the request)"
 
 // sanitizeWindow returns the part of text that is examined and shown: very
 // long text is cut to the output window plus the room a match of the longest
