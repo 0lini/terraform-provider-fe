@@ -17,10 +17,15 @@ builds:
     - -trimpath
   ldflags:
     - '-s -w -X main.version={{.Version}}'
+  # The platforms Terraform users run on: workstations (macOS, Windows, Linux)
+  # and CI runners, on both x86-64 and ARM.
   goos:
     - linux
+    - darwin
+    - windows
   goarch:
     - amd64
+    - arm64
   binary: '{{ .ProjectName }}_v{{ .Version }}'
 
 snapshot:
