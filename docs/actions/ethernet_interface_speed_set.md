@@ -17,7 +17,7 @@ Sets the speed of a dual-speed transceiver, a group of VIM ports, or all VIM por
 
 ### Required
 
-- `port` (String) Device port identifier for the target dual-speed transceiver or VIM, using the same format as ethernet_interface, for example `1:2` (not the CLI-style `1/2`).
+- `port` (String) Device port identifier for the target dual-speed transceiver or VIM, in `slot:port` or `slot:port:channel` format, for example `1:2` (not the CLI-style `1/2`).
 - `speed` (String) Available speed values (in Mbps/Gbps) that can be set on the device when auto-negotiation is
 disabled (autoNegotiationEnabled is set to false). Capabilities vary per port type and per platform.
 The "AUTO" value will be returned only in GET operations for those ports that are part of a 

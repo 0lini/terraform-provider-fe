@@ -26,6 +26,15 @@ var (
 
 type ethernetInterfaceSpeedSetAction struct{ client *client.Client }
 
+// speedSetPortPattern accepts only physical Ethernet ports, slot:port with an
+// optional channel, which are the only ports with a dual-speed transceiver or
+// a VIM. It is an allowlist: the port is a path segment below
+// /v0/configuration/ports, where other names address other objects, such as
+// "global" (the device-wide port settings) or "..".
+var speedSetPortPattern = regexp.MustCompile(`^[0-9]{1,3}:[0-9]{1,3}(:[0-9]{1,2})?$`)
+
+const speedSetPortMessage = "Use a physical port identifier in slot:port or slot:port:channel format, such as 1:2, not CLI-style identifiers such as 1/2."
+
 func NewEthernetInterfaceSpeedSetAction() action.Action {
 	return &ethernetInterfaceSpeedSetAction{}
 }
@@ -44,9 +53,9 @@ func (a *ethernetInterfaceSpeedSetAction) Schema(_ context.Context, _ action.Sch
 			},
 			"port": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Device port identifier for the target dual-speed transceiver or VIM, using the same format as ethernet_interface, for example `1:2` (not the CLI-style `1/2`).",
+				MarkdownDescription: "Device port identifier for the target dual-speed transceiver or VIM, in `slot:port` or `slot:port:channel` format, for example `1:2` (not the CLI-style `1/2`).",
 				Validators: []validator.String{
-					stringvalidator.RegexMatches(regexp.MustCompile(`^[^/]*$`), "Use colon-separated port identifiers such as 1:2, not CLI-style identifiers such as 1/2."),
+					stringvalidator.RegexMatches(speedSetPortPattern, speedSetPortMessage),
 				},
 			},
 			"speed": schema.StringAttribute{
@@ -94,6 +103,11 @@ func (a *ethernetInterfaceSpeedSetAction) Invoke(ctx context.Context, req action
 		resp.Diagnostics.AddAttributeError(path.Root("port"), "Missing port", "The port attribute must identify an Ethernet port with a dual-speed transceiver or on the target VIM.")
 		return
 	}
+	// Checked again here: Invoke must not rely on validation having run.
+	if !speedSetPortPattern.MatchString(config.Port.ValueString()) {
+		resp.Diagnostics.AddAttributeError(path.Root("port"), "Invalid port", speedSetPortMessage)
+		return
+	}
 	if config.Speed.IsNull() || config.Speed.IsUnknown() || strings.TrimSpace(config.Speed.ValueString()) == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("speed"), "Missing speed", "The speed attribute must be known and non-empty before invoking the action.")
 		return
@@ -106,6 +120,9 @@ func (a *ethernetInterfaceSpeedSetAction) Invoke(ctx context.Context, req action
 		return
 	}
 	endpoint := ethernetPortPath(config.Port, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if err := a.client.Do(ctx, http.MethodPatch, endpoint, map[string]any{"autoNegotiationEnabled": false}, nil); err != nil {
 		resp.Diagnostics.AddError("Error disabling Ethernet auto-negotiation", err.Error())
 		return
