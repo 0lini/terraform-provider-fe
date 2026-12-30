@@ -602,6 +602,42 @@ func withoutDebugLog(raw []byte) []byte {
 	return bytes.TrimRight(out.Bytes(), "\n")
 }
 
+// WithoutDebugLog returns a successful response body without its debugLog
+// fields, for actions that show a response. With the debug provider option the
+// device puts the decoded login-token payload there (see withoutDebugLog). A
+// body without debugLog is returned exactly as the device sent it; one that
+// has it is re-encoded, and one that cannot be parsed is not returned.
+func WithoutDebugLog(raw []byte) []byte {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return raw
+	}
+	var body any
+	if json.Unmarshal(trimmed, &body) == nil && !hasDebugLog(body) {
+		return raw
+	}
+	return withoutDebugLog(raw)
+}
+
+// hasDebugLog reports whether value has a debugLog key at any depth.
+func hasDebugLog(value any) bool {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, element := range value {
+			if strings.EqualFold(key, "debugLog") || hasDebugLog(element) {
+				return true
+			}
+		}
+	case []any:
+		for _, element := range value {
+			if hasDebugLog(element) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // dropDebugLog removes debugLog keys at any depth.
 func dropDebugLog(value any) any {
 	switch value := value.(type) {

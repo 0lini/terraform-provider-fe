@@ -29,6 +29,7 @@ func TestCLIAction(t *testing.T) {
 		status          int
 		response        string
 		maskedResponse  string
+		shownResponse   string
 		unconfigured    bool
 		wantError       bool
 		wantCalls       int
@@ -37,6 +38,8 @@ func TestCLIAction(t *testing.T) {
 		{name: "success", commands: "show version\nshow sys-info", status: 200, response: `{"data":[{"statusCode":200,"output":"Fabric Engine version\n9.4.2"},{"statusCode":204}],"extra":"preserved"}`, wantCalls: 1},
 		{name: "output masked when omitted", commands: "show version\nshow sys-info", status: 200, response: `{"data":[{"statusCode":200,"cliInput":"show version","cliOutput":"secret output"}],"metadata":{"succeeded":1}}`, maskedResponse: `{"data":[{"statusCode":200,"cliInput":"****","cliOutput":"****"}],"metadata":{"succeeded":1}}`, wantCalls: 1},
 		{name: "output explicitly hidden", commands: "show version\nshow sys-info", showInOut: false, status: 200, response: `{"data":[{"statusCode":200,"cliInput":"secret command","cliOutput":"secret output"}]}`, maskedResponse: `{"data":[{"statusCode":200,"cliInput":"****","cliOutput":"****"}]}`, wantCalls: 1},
+		{name: "debugLog removed when masked", commands: "show version\nshow sys-info", status: 200, response: `{"data":[{"statusCode":200,"cliInput":"show version","cliOutput":"out","debugLog":"user=admin"}],"debugLog":{"user":"admin","source":"192.0.2.1"},"metadata":{"succeeded":1}}`, maskedResponse: `{"data":[{"statusCode":200,"cliInput":"****","cliOutput":"****"}],"metadata":{"succeeded":1}}`, wantCalls: 1},
+		{name: "debugLog removed when shown", commands: "show version\nshow sys-info", showInOut: true, status: 200, response: `{"data":[{"statusCode":200,"cliInput":"show version","cliOutput":"out","debugLog":"user=admin"}],"debugLog":{"user":"admin","source":"192.0.2.1"},"metadata":{"succeeded":1}}`, shownResponse: `{"data":[{"cliInput":"show version","cliOutput":"out","statusCode":200}],"metadata":{"succeeded":1}}`, wantCalls: 1},
 		{name: "output enabled", commands: "show version\nshow sys-info", showInOut: true, status: 200, response: `{"data":[{"statusCode":200,"cliInput":"show version","cliOutput":"device output"}]}`, wantCalls: 1},
 		{name: "output unknown", commands: "show version\nshow sys-info", showInOut: tftypes.UnknownValue, status: 200, response: `{"data":[{"statusCode":200,"cliInput":"secret command","cliOutput":"secret output"}]}`, maskedResponse: `{"data":[{"statusCode":200,"cliInput":"****","cliOutput":"****"}]}`, wantCalls: 1},
 		{name: "failed output masked", commands: "show version\nshow sys-info", status: 200, response: `{"data":[{"statusCode":400,"cliInput":"show invalid-command","cliOutput":"secret error"}],"metadata":{"failed":1}}`, maskedResponse: `{"data":[{"statusCode":400,"cliInput":"****","cliOutput":"****"}],"metadata":{"failed":1}}`, wantError: true, wantCalls: 1},
@@ -165,6 +168,9 @@ func TestCLIAction(t *testing.T) {
 					wantProgress = []string{"CLI request completed successfully with no response body."}
 				} else if json.Valid([]byte(test.response)) {
 					expected := test.response
+					if test.shownResponse != "" {
+						expected = test.shownResponse
+					}
 					if test.showInOut != true {
 						if test.maskedResponse != "" {
 							expected = test.maskedResponse

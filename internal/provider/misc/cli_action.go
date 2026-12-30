@@ -48,7 +48,7 @@ func (a *cliAction) Schema(_ context.Context, _ action.SchemaRequest, resp *acti
 			},
 			"show_in_out": schema.BoolAttribute{
 				Optional:            true,
-				MarkdownDescription: "Display unmasked cliInput and cliOutput values in action progress output. Defaults to false, including when omitted, replacing both fields with **** while preserving the response structure, status codes, and metadata. Setting this to true may expose commands, credentials, and other sensitive information in terminal output and CI logs, even when commands is marked sensitive().",
+				MarkdownDescription: "Display unmasked cliInput and cliOutput values in action progress output. Defaults to false, including when omitted, replacing both fields with **** while preserving the response structure, status codes, and metadata. debugLog fields are always removed. Setting this to true may expose commands, credentials, and other sensitive information in terminal output and CI logs, even when commands is marked sensitive().",
 			},
 		},
 	}
@@ -124,10 +124,12 @@ func (a *cliAction) Invoke(ctx context.Context, req action.InvokeRequest, resp *
 		return
 	}
 	if resp.SendProgress != nil {
-		output := rawResponse
+		// debugLog is never shown, as for errors, even with show_in_out:
+		// it holds the decoded login token, not command input or output.
+		output := client.WithoutDebugLog(rawResponse)
 		if !config.ShowInOut.ValueBool() {
 			var response map[string]json.RawMessage
-			if err := json.Unmarshal(rawResponse, &response); err != nil {
+			if err := json.Unmarshal(output, &response); err != nil {
 				resp.Diagnostics.AddError("Error masking CLI response", "The CLI response could not be decoded for masking.")
 				return
 			}

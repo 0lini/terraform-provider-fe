@@ -83,6 +83,7 @@ func TestCableTestAction(t *testing.T) {
 		responseBody string
 	}{
 		{"success", "1:2", http.StatusOK, true, false, 1, `{"pair1Status":"OK"}`},
+		{"debugLog removed", "1:2", http.StatusOK, true, false, 1, `{"debugLog":{"user":"admin"},"pair1Status":"OK"}`},
 		{"empty response", "1:2", http.StatusNoContent, true, false, 1, ""},
 		{"invalid response", "1:2", http.StatusOK, true, true, 1, "not JSON"},
 		{"device error", "1:2", http.StatusBadRequest, true, true, 1, `{"errorMessage":"test failed"}`},
@@ -167,8 +168,12 @@ func TestCableTestAction(t *testing.T) {
 			if len(messages) != 1 || !strings.Contains(messages[0], "port 1:2") {
 				t.Fatalf("expected one response message identifying the port: %v", messages)
 			}
+			if strings.Contains(messages[0], "debugLog") {
+				t.Fatalf("debugLog must not be shown: %v", messages)
+			}
 			if test.responseBody != "" {
-				if !strings.Contains(messages[0], test.responseBody) {
+				// The debugLog fixture is removed; the rest is shown as sent.
+				if want := strings.Replace(test.responseBody, `"debugLog":{"user":"admin"},`, "", 1); !strings.Contains(messages[0], want) {
 					t.Fatalf("expected HTTP response body %q in action output: %v", test.responseBody, messages)
 				}
 			} else if !strings.Contains(messages[0], "no response body") {

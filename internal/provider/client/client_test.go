@@ -2347,3 +2347,20 @@ func TestAPIErrorMessageFormats(t *testing.T) {
 		})
 	}
 }
+
+func TestExportedWithoutDebugLog(t *testing.T) {
+	for _, test := range []struct{ name, in, want string }{
+		{"no debugLog kept byte for byte", "{\n  \"b\": 1,  \"a\": [1.50]\n}", "{\n  \"b\": 1,  \"a\": [1.50]\n}"},
+		{"plain text kept", "device output", "device output"},
+		{"empty kept", "", ""},
+		{"top level", `{"debugLog":"tok","a":1}`, `{"a":1}`},
+		{"nested and any case", `{"data":[{"DebugLog":{"user":"admin"},"x":9007199254740993}]}`, `{"data":[{"x":9007199254740993}]}`},
+		{"unparsable JSON not returned", `{"debugLog":"tok"`, unparsableJSONBody},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := string(WithoutDebugLog([]byte(test.in))); got != test.want {
+				t.Fatalf("WithoutDebugLog(%q) = %q, want %q", test.in, got, test.want)
+			}
+		})
+	}
+}

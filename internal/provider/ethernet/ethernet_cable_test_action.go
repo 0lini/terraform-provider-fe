@@ -93,7 +93,7 @@ func (a *ethernetcableTestAction) Invoke(ctx context.Context, req action.InvokeR
 	if resp.SendProgress != nil {
 		message := fmt.Sprintf("Cable test response for port %s", config.Port.ValueString())
 		if len(result) > 0 {
-			message += ":\n" + string(result)
+			message += ":\n" + string(client.WithoutDebugLog(result))
 		} else {
 			message += ": request completed successfully with no response body."
 		}

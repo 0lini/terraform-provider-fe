@@ -34,4 +34,4 @@ action "fe_cli" "inspect" {
 ### Optional
 
 - `continue_on_failure` (Boolean) Ask the device to continue executing the batch after a command fails. Defaults to false. Command failures still cause the action to report an error after the batch completes.
-- `show_in_out` (Boolean) Display unmasked cliInput and cliOutput values in action progress output. Defaults to false, including when omitted, replacing both fields with **** while preserving the response structure, status codes, and metadata. Setting this to true may expose commands, credentials, and other sensitive information in terminal output and CI logs, even when commands is marked sensitive().
+- `show_in_out` (Boolean) Display unmasked cliInput and cliOutput values in action progress output. Defaults to false, including when omitted, replacing both fields with **** while preserving the response structure, status codes, and metadata. debugLog fields are always removed. Setting this to true may expose commands, credentials, and other sensitive information in terminal output and CI logs, even when commands is marked sensitive().
