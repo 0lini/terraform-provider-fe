@@ -29,6 +29,7 @@ import (
 	"terraform-provider-fe/internal/provider/ethernet"
 	"terraform-provider-fe/internal/provider/lag"
 	"terraform-provider-fe/internal/provider/misc"
+	"terraform-provider-fe/internal/provider/persist"
 	"terraform-provider-fe/internal/provider/spbm"
 	"terraform-provider-fe/internal/provider/vlan"
 )
@@ -68,6 +69,10 @@ type providerModel struct {
 	MaxConcurrentRequests types.Int64 `tfsdk:"max_concurrent_requests"`
 	// TokenTTL is the lifetime asked for the token generated at login.
 	TokenTTL types.Int64 `tfsdk:"token_ttl"`
+	// SaveConfig saves the configuration after each resource change.
+	SaveConfig types.Bool `tfsdk:"save_config"`
+	// RollbackReboot (minutes) protects each change with a scheduled reboot.
+	RollbackReboot types.Int64 `tfsdk:"rollback_reboot"`
 }
 
 func New(version string) func() provider.Provider {
@@ -162,6 +167,27 @@ func (p *fabricEngineProvider) Schema(_ context.Context, _ provider.SchemaReques
 				Optional:   true,
 				Validators: []validator.Int64{int64validator.Between(1, 2)},
 			},
+			"save_config": schema.BoolAttribute{
+				MarkdownDescription: "Save the configuration on the device after each create, update and delete of a resource " +
+					"that changed it, so that the change survives a reboot. Without it, changes reach only the running " +
+					"configuration. Reads, imports, data sources and actions never save. Terraform has no hook for the end " +
+					"of an apply, so an apply that changes several resources saves several times; saves of concurrent " +
+					"changes are combined. A save writes the whole running configuration, including changes made " +
+					"outside Terraform. Defaults to `false`. May also be set via `FE_SAVE_CONFIG`.",
+				Optional: true,
+			},
+			"rollback_reboot": schema.Int64Attribute{
+				MarkdownDescription: "Protect each change against cutting off management, similar to a commit confirm: " +
+					"before the first write of a resource change, the provider schedules a reboot in this many minutes " +
+					"(10-360, the range the device accepts). After the change it saves the configuration and cancels " +
+					"the reboot. If the device does not answer the save, the reboot stays scheduled and the device " +
+					"returns to its saved configuration, which undoes the unsaved change. A rollback is a full reboot " +
+					"of the device. If Terraform is killed between the change and the save, the device reboots as " +
+					"well. Requires `save_config = true`. When unset, no reboot is scheduled. " +
+					"May also be set via `FE_ROLLBACK_REBOOT`.",
+				Optional:   true,
+				Validators: []validator.Int64{int64validator.Between(client.MinRollbackReboot, client.MaxRollbackReboot)},
+			},
 		},
 	}
 }
@@ -211,7 +237,15 @@ func (p *fabricEngineProvider) ValidateConfig(ctx context.Context, req provider.
 		resp.Diagnostics.AddAttributeError(path.Root("debug_lvl"), "debug_lvl without debug",
 			"debug_lvl only takes effect when debug = true. Set debug = true or remove debug_lvl.")
 	}
+	if known(cfg.RollbackReboot) && known(cfg.SaveConfig) && !cfg.SaveConfig.ValueBool() {
+		resp.Diagnostics.AddAttributeError(path.Root("rollback_reboot"), "rollback_reboot without save_config",
+			rollbackWithoutSave+" Set save_config = true or remove rollback_reboot.")
+	}
 }
+
+// rollbackWithoutSave explains why rollback_reboot needs save_config.
+const rollbackWithoutSave = "rollback_reboot cancels the scheduled reboot after the configuration is saved: " +
+	"without save_config every change would be undone by the reboot."
 
 func knownNonEmpty(v types.String) bool {
 	return known(v) && v.ValueString() != ""
@@ -298,9 +332,11 @@ func (p *fabricEngineProvider) Actions(_ context.Context) []func() action.Action
 	}
 }
 
-// Resources and DataSources register every resource and data source the provider exposes.
+// Resources and DataSources register every resource and data source the
+// provider exposes. Every resource is wrapped by persist.Wrap, which saves its
+// changes when save_config is set.
 func (p *fabricEngineProvider) Resources(_ context.Context) []func() resource.Resource {
-	return []func() resource.Resource{
+	resources := []func() resource.Resource{
 		autosense.NewAutosensePortResource,
 		autosense.NewAutosenseResource,
 		spbm.NewSpbmGlobalsettingsResource,
@@ -312,6 +348,10 @@ func (p *fabricEngineProvider) Resources(_ context.Context) []func() resource.Re
 		ethernet.NewEthernetPortGlobalResource,
 		ethernet.NewEthernetLinkFlapDetectionResource,
 	}
+	for i, newResource := range resources {
+		resources[i] = persist.Wrap(newResource)
+	}
+	return resources
 }
 
 func (p *fabricEngineProvider) DataSources(_ context.Context) []func() datasource.DataSource {
@@ -365,6 +405,7 @@ func buildClientConfig(cfg providerModel, getenv func(string) string) (client.Co
 		{"password", cfg.Password}, {"token", cfg.Token}, {"insecure", cfg.Insecure}, {"ca_cert", cfg.CACert},
 		{"timeout", cfg.Timeout}, {"retries", cfg.Retries}, {"debug", cfg.Debug}, {"debug_lvl", cfg.DebugLvl},
 		{"max_concurrent_requests", cfg.MaxConcurrentRequests}, {"token_ttl", cfg.TokenTTL},
+		{"save_config", cfg.SaveConfig}, {"rollback_reboot", cfg.RollbackReboot},
 	} {
 		if f.value.IsUnknown() {
 			diags.AddAttributeError(path.Root(f.name), "Unknown fe provider value",
@@ -478,6 +519,21 @@ func buildClientConfig(cfg providerModel, getenv func(string) string) (client.Co
 		}
 	}
 
+	saveConfig, d := boolSetting(cfg.SaveConfig, getenv("FE_SAVE_CONFIG"), "FE_SAVE_CONFIG")
+	diags.Append(d...)
+	// 0 means "not set": no rollback reboot.
+	var rollbackReboot int64
+	if !cfg.RollbackReboot.IsNull() || getenv("FE_ROLLBACK_REBOOT") != "" {
+		rollbackReboot, d = intSetting(cfg.RollbackReboot, getenv("FE_ROLLBACK_REBOOT"), "rollback_reboot",
+			"FE_ROLLBACK_REBOOT", 0, client.MinRollbackReboot, client.MaxRollbackReboot)
+		diags.Append(d...)
+		if !saveConfig && !d.HasError() {
+			diags.AddAttributeError(path.Root("rollback_reboot"), "rollback_reboot without save_config",
+				rollbackWithoutSave+" Set save_config = true (or FE_SAVE_CONFIG=true), or remove rollback_reboot "+
+					"(settings from FE_SAVE_CONFIG and FE_ROLLBACK_REBOOT are included in this check).")
+		}
+	}
+
 	if diags.HasError() {
 		return client.Config{}, diags
 	}
@@ -498,6 +554,8 @@ func buildClientConfig(cfg providerModel, getenv func(string) string) (client.Co
 		Debug:                 debug,
 		DebugLevel:            debugLevel,
 		MaxConcurrentRequests: maxConcurrent,
+		SaveConfig:            saveConfig,
+		RollbackReboot:        rollbackReboot,
 	}, diags
 }
 

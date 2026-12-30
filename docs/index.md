@@ -79,6 +79,44 @@ output "schema_version" {
 }
 ```
 
+## Saving the configuration
+
+By default the provider changes only the running configuration: unless the configuration is saved (`save config`), the
+changes are lost at the next reboot. With `save_config = true` the provider saves after each create, update and delete
+that changed the device:
+
+```terraform
+provider "fe" {
+  host        = "https://10.0.0.1"
+  save_config = true
+
+  # Optional: undo a change that cuts off management.
+  rollback_reboot = 10
+}
+```
+
+- Terraform has no hook for the end of an apply, so the provider saves once per changed resource, not once per apply.
+  Saves of changes that run at the same time are combined.
+- Reads, imports, data sources and actions never save. A save writes the whole running configuration, so it also saves
+  changes made outside Terraform, for example with the `fe_cli` action.
+- If the save fails after a create, the apply shows a warning (an error would make Terraform replace the new object); after
+  an update or delete it fails. With `rollback_reboot` it always fails, because the device is about to reboot. The next
+  change the provider saves includes the unsaved one.
+
+With `rollback_reboot`, the provider schedules a reboot in that many minutes before it sends the first change of a
+resource, and cancels it after the save. If the change cuts off management, the save fails, the reboot is not cancelled,
+and the device returns to its saved configuration, which is the state before that change:
+
+- The device accepts 10 to 360 minutes, so after such a change the device stays unreachable for at least 10 minutes plus
+  the time a reboot takes.
+- The rollback is a full reboot of the device, with the outage that comes with it. If Terraform is killed between a change
+  and its save, the device reboots as well.
+- A change that runs longer than half the delay renews the reboot before its next request, so the reboot does not fall in
+  the middle of it.
+- The device API cannot show a scheduled reboot. If an apply reports that a reboot is still scheduled and the change is
+  wanted, save the configuration (`save config`) and cancel the reboot (`reset -cancel`) on the device. The log entries
+  `0x0003068e` (scheduled) and `0x0003068f` (cancelled) show what happened.
+
 ## Sensitive data in state
 
 The provider settings (`host`, `username`, `password`, `token`, `ca_cert`) are never written to Terraform state. Resource
@@ -110,6 +148,8 @@ Treat the state as secret:
 - `max_concurrent_requests` (Number) Most API requests in flight to the device at once (1-16), whatever Terraform's `-parallelism`. Configuration changes are always sent one at a time. Defaults to `3`. May also be set via `FE_MAX_CONCURRENT_REQUESTS`.
 - `password` (String, Sensitive) Password. May also be set via `FE_PASSWORD`. Not used when `token` is set.
 - `retries` (Number) Number of retries for transient failures (HTTP 429/502/503/504, and network errors on reads). Defaults to `3`. May also be set via `FE_RETRIES`.
+- `rollback_reboot` (Number) Protect each change against cutting off management, similar to a commit confirm: before the first write of a resource change, the provider schedules a reboot in this many minutes (10-360, the range the device accepts). After the change it saves the configuration and cancels the reboot. If the device does not answer the save, the reboot stays scheduled and the device returns to its saved configuration, which undoes the unsaved change. A rollback is a full reboot of the device. If Terraform is killed between the change and the save, the device reboots as well. Requires `save_config = true`. When unset, no reboot is scheduled. May also be set via `FE_ROLLBACK_REBOOT`.
+- `save_config` (Boolean) Save the configuration on the device after each create, update and delete of a resource that changed it, so that the change survives a reboot. Without it, changes reach only the running configuration. Reads, imports, data sources and actions never save. Terraform has no hook for the end of an apply, so an apply that changes several resources saves several times; saves of concurrent changes are combined. A save writes the whole running configuration, including changes made outside Terraform. Defaults to `false`. May also be set via `FE_SAVE_CONFIG`.
 - `timeout` (Number) Per-request timeout in seconds (1-600). Defaults to `60`. May also be set via `FE_TIMEOUT`.
 - `token` (String, Sensitive) Pre-generated API token. When set, no login is performed and `username`/`password` are not needed. May also be set via `FE_TOKEN`.
 - `token_ttl` (Number) Lifetime in seconds (60-86400) of the API token the provider generates when it logs in with `username` and `password`. The value applies to that token only. When unset, the device's default lifetime applies: 86400 seconds (24 hours) unless changed on the device through CLI, which is the only way to change it. The provider logs in again when the token expires. Cannot be combined with `token`. May also be set via `FE_TOKEN_TTL`.

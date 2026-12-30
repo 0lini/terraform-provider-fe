@@ -1,3 +1,13 @@
+## Unreleased
+
+FEATURES:
+
+* **Provider:** `save_config` (`FE_SAVE_CONFIG`) saves the configuration on the device after each create, update and
+  delete of a resource that changed it, so changes survive a reboot. Off by default.
+* **Provider:** `rollback_reboot` (`FE_ROLLBACK_REBOOT`, 10-360 minutes, needs `save_config`) schedules a reboot before
+  each resource change and cancels it after the save, so a change that cuts off management is undone by a reboot into
+  the saved configuration. Off by default.
+
 ## 1.0.1
 
 NOTES:

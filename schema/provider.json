@@ -1578,6 +1578,14 @@
         "type": "tftypes.Number",
         "optional": true
       },
+      "rollback_reboot": {
+        "type": "tftypes.Number",
+        "optional": true
+      },
+      "save_config": {
+        "type": "tftypes.Bool",
+        "optional": true
+      },
       "timeout": {
         "type": "tftypes.Number",
         "optional": true

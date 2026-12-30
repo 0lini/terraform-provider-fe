@@ -17,6 +17,44 @@ description: |-
 {{tffile .ExampleFile }}
 {{- end }}
 
+## Saving the configuration
+
+By default the provider changes only the running configuration: unless the configuration is saved (`save config`), the
+changes are lost at the next reboot. With `save_config = true` the provider saves after each create, update and delete
+that changed the device:
+
+```terraform
+provider "fe" {
+  host        = "https://10.0.0.1"
+  save_config = true
+
+  # Optional: undo a change that cuts off management.
+  rollback_reboot = 10
+}
+```
+
+- Terraform has no hook for the end of an apply, so the provider saves once per changed resource, not once per apply.
+  Saves of changes that run at the same time are combined.
+- Reads, imports, data sources and actions never save. A save writes the whole running configuration, so it also saves
+  changes made outside Terraform, for example with the `fe_cli` action.
+- If the save fails after a create, the apply shows a warning (an error would make Terraform replace the new object); after
+  an update or delete it fails. With `rollback_reboot` it always fails, because the device is about to reboot. The next
+  change the provider saves includes the unsaved one.
+
+With `rollback_reboot`, the provider schedules a reboot in that many minutes before it sends the first change of a
+resource, and cancels it after the save. If the change cuts off management, the save fails, the reboot is not cancelled,
+and the device returns to its saved configuration, which is the state before that change:
+
+- The device accepts 10 to 360 minutes, so after such a change the device stays unreachable for at least 10 minutes plus
+  the time a reboot takes.
+- The rollback is a full reboot of the device, with the outage that comes with it. If Terraform is killed between a change
+  and its save, the device reboots as well.
+- A change that runs longer than half the delay renews the reboot before its next request, so the reboot does not fall in
+  the middle of it.
+- The device API cannot show a scheduled reboot. If an apply reports that a reboot is still scheduled and the change is
+  wanted, save the configuration (`save config`) and cancel the reboot (`reset -cancel`) on the device. The log entries
+  `0x0003068e` (scheduled) and `0x0003068f` (cancelled) show what happened.
+
 ## Sensitive data in state
 
 The provider settings (`host`, `username`, `password`, `token`, `ca_cert`) are never written to Terraform state. Resource

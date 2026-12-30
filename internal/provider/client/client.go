@@ -77,6 +77,15 @@ type Config struct {
 	// once, independent of Terraform's -parallelism. Zero or less means the
 	// default (3). Writes are also serialised (one at a time) within the cap.
 	MaxConcurrentRequests int64
+	// SaveConfig saves the configuration after each resource operation that
+	// wrote to the device; see BeginChange and FinishChange.
+	SaveConfig bool
+	// RollbackReboot, in minutes (MinRollbackReboot-MaxRollbackReboot),
+	// schedules a reboot before the first write of a resource operation and
+	// cancels it after the save. A change that makes the device unreachable
+	// is undone by the reboot into the saved configuration. Zero turns it
+	// off. Requires SaveConfig.
+	RollbackReboot int64
 }
 
 // Client talks to a Fabric Engine device's OpenAPI (VOSS 9.3.1+).
@@ -108,8 +117,16 @@ type Client struct {
 	// requestSlots caps the requests in flight. A slot is held only for one
 	// HTTP exchange, never while waiting for writeGate, so a writer waiting
 	// for a slot always gets one once the exchanges in flight finish.
-	requestSlots   chan struct{}
-	http           *http.Client
+	requestSlots  chan struct{}
+	http          *http.Client
+	saveConfig    bool
+	rollbackDelay int64            // minutes; 0 = no rollback reboot
+	now           func() time.Time // time.Now; replaced in tests
+	// unsaved, rebootArmed and rebootArmedAt are guarded by writeGate (not
+	// mu): they change only together with the writes they describe.
+	unsaved        bool // a marked write was sent since the last save
+	rebootArmed    bool // a rollback reboot is scheduled
+	rebootArmedAt  time.Time
 	mu             sync.Mutex // guards the fields below
 	token          string
 	loggedIn       bool
@@ -156,6 +173,8 @@ func NewWithConfig(cfg Config) *Client {
 		debugQuery:   debugQuery(cfg.Debug, cfg.DebugLevel),
 		writeGate:    make(chan struct{}, 1),
 		requestSlots: make(chan struct{}, slots),
+		saveConfig:   cfg.SaveConfig,
+		now:          time.Now,
 		http: &http.Client{
 			Timeout:       timeout,
 			CheckRedirect: sameHostRedirects,
@@ -168,6 +187,9 @@ func NewWithConfig(cfg Config) *Client {
 				},
 			},
 		},
+	}
+	if cfg.SaveConfig {
+		c.rollbackDelay = max(cfg.RollbackReboot, 0)
 	}
 	c.setToken(cfg.Token)
 	return c
@@ -650,6 +672,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 			return err
 		}
 		defer c.unlockWrite()
+		if ch := changeFrom(ctx); ch != nil {
+			if err := c.beforeChangeWrite(ctx, ch, gen); err != nil {
+				return err
+			}
+		}
 	}
 	return c.send(ctx, method, path, body, out, reauth{enabled: true, gen: gen, holdsWrite: holdsWrite})
 }

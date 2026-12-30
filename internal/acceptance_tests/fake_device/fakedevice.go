@@ -98,6 +98,9 @@ type Device struct {
 	linkFlap      map[string]any
 	faults        []fault
 	version       string
+
+	rebootScheduled bool // a reboot is scheduled and not cancelled
+	rebootedAtOnce  bool // a reboot without delay was asked for
 }
 
 type fault struct {
@@ -467,6 +470,7 @@ func (d *Device) route(w http.ResponseWriter, method, path string, body []byte) 
 	case path == "/v0/state/autosense/ports" && method == http.MethodGet:
 		d.listAutosensePortStates(w)
 	case d.routeEthernet(w, method, path, body): // served there
+	case d.routeSystem(w, method, path, body): // served there
 	default:
 		writeError(w, http.StatusNotFound, path, "no such endpoint")
 	}
