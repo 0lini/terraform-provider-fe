@@ -639,6 +639,8 @@ func validateVlan(ctx context.Context, model *vlanResourceModel) diag.Diagnostic
 	var diagnostics diag.Diagnostics
 	if !model.VrName.IsNull() && !model.VrName.IsUnknown() && (model.VrName.ValueString() == "" || len(model.VrName.ValueString()) > 32) {
 		diagnostics.AddAttributeError(path.Root("vr_name"), "Invalid VRF name", "vr_name must contain between 1 and 32 characters.")
+	} else if name := model.VrName.ValueString(); !model.VrName.IsNull() && !model.VrName.IsUnknown() && (name == "." || name == "..") {
+		diagnostics.AddAttributeError(path.Root("vr_name"), "Invalid VRF name", "vr_name cannot be . or ..")
 	}
 	if model.VlanType.ValueString() == "BROUTER" {
 		diagnostics.AddAttributeError(path.Root("vlan_type"), "Unsupported VLAN creation type", "The API does not support creating a BROUTER VLAN.")
@@ -718,6 +720,11 @@ func vlanVRFPath(model *vlanResourceModel) (string, error) {
 	}
 	if model.VrName.IsNull() || model.VrName.IsUnknown() || model.VrName.ValueString() == "" {
 		return "", fmt.Errorf("vr_name must be known to create or delete a VLAN")
+	}
+	// Checked here as well as in validateVlan: the name may come from the
+	// device, and a dot segment would address /v0/configuration/vlan instead.
+	if name := model.VrName.ValueString(); name == "." || name == ".." {
+		return "", fmt.Errorf("vr_name %q is not a VRF name", name)
 	}
 	return "/v0/configuration/vrf/" + url.PathEscape(model.VrName.ValueString()) + "/vlan", nil
 }

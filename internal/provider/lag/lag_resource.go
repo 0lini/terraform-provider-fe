@@ -552,7 +552,9 @@ func (r *lagResource) read(ctx context.Context, model *lagResourceModel) error {
 		return err
 	}
 
-	model.Id = nullableString(response.LagID)
+	// The identity stays the one requested, as for VLAN and Ethernet: it
+	// builds the path of every later PATCH and DELETE, and an id the device
+	// returns is not validated the way configuration and import are.
 	model.Name = nullableString(response.Name)
 	model.LacpKey = nullableString(response.LACPKey)
 	model.LoadBalanceAlgo = nullableString(response.LoadBalanceAlgo)

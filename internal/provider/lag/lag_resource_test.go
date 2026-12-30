@@ -1549,3 +1549,33 @@ func nullLagResourceModel() *lagResourceModel {
 		Origin:          types.StringNull(),
 	}
 }
+
+// TestLagResourceReadKeepsRequestedID checks that the id the device returns
+// does not replace the resource identity, which builds every later request
+// path: a returned ".." would make the next DELETE address the collection.
+func TestLagResourceReadKeepsRequestedID(t *testing.T) {
+	requests := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		requests = append(requests, request.Method+" "+request.URL.Path)
+		if request.URL.Path == "/v0/state/openapi" {
+			fmt.Fprint(response, `{"application":"0.1.14.7"}`)
+			return
+		}
+		fmt.Fprint(response, `{"lagId":"..","name":"uplink"}`)
+	}))
+	defer server.Close()
+
+	model := nullLagResourceModel()
+	model.Id = types.StringValue("10")
+	instance := &lagResource{client: client.New(server.URL, "", "", false)}
+	if err := instance.read(context.Background(), model); err != nil {
+		t.Fatal(err)
+	}
+	if model.Id.ValueString() != "10" || model.Name.ValueString() != "uplink" {
+		t.Fatalf("id = %v, name = %v", model.Id, model.Name)
+	}
+	requestPath, err := instance.resourcePath(model)
+	if err != nil || requestPath != lagBasePath+"/10" {
+		t.Fatalf("resourcePath = %q, %v", requestPath, err)
+	}
+}

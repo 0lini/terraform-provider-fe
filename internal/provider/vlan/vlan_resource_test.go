@@ -2828,3 +2828,35 @@ func TestVlanISIDReadExternalBinding(t *testing.T) {
 		})
 	}
 }
+
+// TestVlanVRFNameDotSegments checks that vr_name cannot turn the VRF-scoped
+// collection /v0/configuration/vrf/{vr_name}/vlan into /v0/configuration/vlan,
+// neither from configuration nor from a value the device returned.
+func TestVlanVRFNameDotSegments(t *testing.T) {
+	ctx := context.Background()
+	for _, test := range []struct {
+		name  string
+		valid bool
+	}{
+		{"GlobalRouter", true},
+		{"vrf.red", true},
+		{"...", true},
+		{".", false},
+		{"..", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			model := vlanTestModel(t, map[string]any{"vr_name": test.name})
+			if diagnostics := validateVlan(ctx, &model); diagnostics.HasError() == test.valid {
+				t.Errorf("validateVlan: %v", diagnostics)
+			}
+			model.Id = types.Int64Value(100)
+			requestPath, err := vlanVRFPath(&model)
+			if (err == nil) != test.valid {
+				t.Fatalf("vlanVRFPath = %q, %v", requestPath, err)
+			}
+			if err == nil && requestPath != "/v0/configuration/vrf/"+test.name+"/vlan" {
+				t.Fatalf("vlanVRFPath = %q", requestPath)
+			}
+		})
+	}
+}
