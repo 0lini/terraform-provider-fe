@@ -28,7 +28,7 @@ action "fe_http_req" "inspect" {
 
 ### Required
 
-- `path` (String) Request path relative to the provider base_path, starting with /, for example /v0/operation/system/cli. Query parameters are allowed. Full URLs and fragments are not allowed.
+- `path` (String) Request path relative to the provider base_path, starting with /, for example /v0/operation/system/cli. Query parameters are allowed. Full URLs, fragments, and . or .. path segments are not allowed.
 
 ### Optional
 

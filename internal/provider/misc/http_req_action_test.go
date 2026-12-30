@@ -36,6 +36,7 @@ func TestHTTPReqAction(t *testing.T) {
 		noProgress      bool
 		validationError string
 	}{
+		{name: "dots inside a segment", path: "/v0/a..b/...?q=..", status: 200, response: `{}`, wantMethod: "GET", wantCalls: 1},
 		{name: "default GET", path: "/v0/test?limit=2", status: 200, response: `{"result":"ok"}`, wantMethod: "GET", wantCalls: 1},
 		{name: "output explicitly hidden", path: "/v0/test?limit=2", showOut: false, status: 200, response: `{"secret":"private-response"}`, wantMethod: "GET", wantCalls: 1},
 		{name: "output unknown", path: "/v0/test?limit=2", showOut: tftypes.UnknownValue, status: 200, response: `{"secret":"private-response"}`, wantMethod: "GET", wantCalls: 1},
@@ -61,6 +62,11 @@ func TestHTTPReqAction(t *testing.T) {
 		{name: "relative path", path: "v0/test", wantError: true, validationError: "Invalid request path"},
 		{name: "fragment", path: "/v0/test#fragment", wantError: true, validationError: "Invalid request path"},
 		{name: "invalid URL encoding", path: "/v0/%ZZ", wantError: true, validationError: "Invalid request path"},
+		{name: "parent segment", path: "/../../v0/state/system", wantError: true, validationError: "Invalid request path"},
+		{name: "trailing parent segment", path: "/v0/state/..", wantError: true, validationError: "Invalid request path"},
+		{name: "current segment", path: "/v0/./state", wantError: true, validationError: "Invalid request path"},
+		{name: "encoded parent segment", path: "/%2e%2E/v0/state/system", wantError: true, validationError: "Invalid request path"},
+		{name: "encoded separators", path: "/..%2f..%2fv0", wantError: true, validationError: "Invalid request path"},
 		{name: "unknown method", path: "/v0/test", method: tftypes.UnknownValue, wantError: true},
 		{name: "unsupported method", path: "/v0/test", method: "TRACE", wantError: true, validationError: "Invalid HTTP method"},
 		{name: "invalid JSON", path: "/v0/test", body: `{`, wantError: true, validationError: "Invalid JSON body"},

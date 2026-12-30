@@ -42,7 +42,7 @@ func (a *httpReqAction) Schema(_ context.Context, _ action.SchemaRequest, resp *
 		Attributes: map[string]schema.Attribute{
 			"path": schema.StringAttribute{
 				Required:            true,
-				MarkdownDescription: "Request path relative to the provider base_path, starting with /, for example /v0/operation/system/cli. Query parameters are allowed. Full URLs and fragments are not allowed.",
+				MarkdownDescription: "Request path relative to the provider base_path, starting with /, for example /v0/operation/system/cli. Query parameters are allowed. Full URLs, fragments, and . or .. path segments are not allowed.",
 			},
 			"method": schema.StringAttribute{
 				Optional:            true,
@@ -80,9 +80,8 @@ func (a *httpReqAction) ValidateConfig(ctx context.Context, req action.ValidateC
 		if config.Path.IsNull() || strings.TrimSpace(endpoint) == "" {
 			resp.Diagnostics.AddAttributeError(path.Root("path"), "Missing request path", "The path must be nonblank.")
 		} else {
-			parsed, err := url.Parse(endpoint)
-			if err != nil || !strings.HasPrefix(endpoint, "/") || strings.HasPrefix(endpoint, "//") || parsed.IsAbs() || parsed.Host != "" || strings.Contains(endpoint, "#") {
-				resp.Diagnostics.AddAttributeError(path.Root("path"), "Invalid request path", "Use a path starting with /, optionally including query parameters, without a host, URL scheme, or fragment.")
+			if !validRequestPath(endpoint) {
+				resp.Diagnostics.AddAttributeError(path.Root("path"), "Invalid request path", invalidRequestPath)
 			}
 		}
 	}
@@ -96,6 +95,25 @@ func (a *httpReqAction) ValidateConfig(ctx context.Context, req action.ValidateC
 	if !config.Body.IsNull() && !config.Body.IsUnknown() && !json.Valid([]byte(config.Body.ValueString())) {
 		resp.Diagnostics.AddAttributeError(path.Root("body"), "Invalid JSON body", "The body must contain valid JSON. Use jsonencode or omit body to send no body.")
 	}
+}
+
+const invalidRequestPath = "Use a path starting with /, optionally including query parameters, without a host, URL scheme, fragment, or . and .. segments."
+
+// validRequestPath reports whether endpoint is a path below the provider
+// base_path: it starts with a single /, has no scheme, host or fragment, and no
+// segment is . or .. (also when percent-encoded, as %2e or with %2f separators),
+// which a server normalising the path would resolve outside base_path.
+func validRequestPath(endpoint string) bool {
+	parsed, err := url.Parse(endpoint)
+	if err != nil || !strings.HasPrefix(endpoint, "/") || strings.HasPrefix(endpoint, "//") || parsed.IsAbs() || parsed.Host != "" || strings.Contains(endpoint, "#") {
+		return false
+	}
+	for _, segment := range strings.Split(parsed.Path, "/") {
+		if segment == "." || segment == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *httpReqAction) Invoke(ctx context.Context, req action.InvokeRequest, resp *action.InvokeResponse) {
@@ -114,9 +132,8 @@ func (a *httpReqAction) Invoke(ctx context.Context, req action.InvokeRequest, re
 		return
 	}
 	endpoint := config.Path.ValueString()
-	parsed, err := url.Parse(endpoint)
-	if err != nil || !strings.HasPrefix(endpoint, "/") || strings.HasPrefix(endpoint, "//") || parsed.IsAbs() || parsed.Host != "" || strings.Contains(endpoint, "#") {
-		resp.Diagnostics.AddAttributeError(path.Root("path"), "Invalid request path", "Use a path starting with /, optionally including query parameters, without a host, URL scheme, or fragment.")
+	if !validRequestPath(endpoint) {
+		resp.Diagnostics.AddAttributeError(path.Root("path"), "Invalid request path", invalidRequestPath)
 		return
 	}
 	if config.Method.IsUnknown() {
@@ -149,7 +166,7 @@ func (a *httpReqAction) Invoke(ctx context.Context, req action.InvokeRequest, re
 		return
 	}
 	var rawResponse []byte
-	err = a.client.Do(ctx, method, endpoint, body, &rawResponse)
+	err := a.client.Do(ctx, method, endpoint, body, &rawResponse)
 	if config.ShowOut.ValueBool() && resp.SendProgress != nil && (err == nil || rawResponse != nil) {
 		message := "HTTP response:\n" + string(rawResponse)
 		if len(rawResponse) == 0 {
